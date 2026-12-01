@@ -9,15 +9,16 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.HardwareMap;
-import com.qualcomm.robotcore.util.Range;
-import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
-import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
-import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.hardware.Servo;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.geometry.BezierLine;
 import com.pedropathing.geometry.Pose;
 import com.pedropathing.paths.PathChain;
+import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 @TeleOp(name = "BWLL", group = "At")
@@ -46,8 +47,9 @@ public class BetterWithoutLL extends OpMode {
         intake.update(control);
         pollenShooter.update(control);
         pollenHolder.update(control);
-        display.update(drive, pollenShooter);
+        display.update(drive, pollenShooter, intake);
     }
+
     @Override
     public void start() {
         drive.start();
@@ -62,16 +64,16 @@ class Control {
     boolean intakeToggle;    // B
     boolean pollenToggle;    // X
     boolean transferToggle;  // R1
-    boolean ringForward;     // D-pad right (hold)
-    boolean ringReverse;     // D-pad left (hold)
+    boolean ringForward;     // G1 or G2 D-pad right (hold)
+    boolean ringReverse;     // G1 or G2 D-pad left (hold)
     boolean tuneNext;        // gamepad2 right bumper: select next gain
     boolean tuneUp;          // gamepad2 D-pad up
     boolean tuneDown;        // gamepad2 D-pad down
     boolean holderToggle;    // L1
     boolean driveToTarget;   // Y (hold), only if Drive.ENABLE_DRIVE_TO_TARGET
     boolean driveModeToggle; // Share / Back: field-relative <-> robot-relative
-    boolean reverseIntake;   // G2 A
-    boolean reverseTransfer; // G2 B
+    boolean reverseIntake;   // G2 A (not used yet)
+    boolean reverseTransfer; // G2 B (not used yet)
 
     void update(Gamepad g, Gamepad g2) {
         forward = deadband(-g.left_stick_y);
@@ -82,8 +84,8 @@ class Control {
         intakeToggle    = g.b;
         pollenToggle    = g.x;
         transferToggle  = g.right_bumper;
-        ringForward     = g.dpad_right;
-        ringReverse     = g.dpad_left;
+        ringForward     = g.dpad_right || g2.dpad_right;
+        ringReverse     = g.dpad_left  || g2.dpad_left;
         tuneNext        = g2.right_bumper;
         tuneUp          = g2.dpad_up;
         tuneDown        = g2.dpad_down;
@@ -242,43 +244,63 @@ class Drive {
     }
 }
 
-class  Intake {
-    private final DcMotor intake;
+class Intake {
+    static final double AUTO_TRANSFER_AMPS = 0.75;      // intake current that starts the transfer
+    static final double AUTO_TRANSFER_SECONDS = 1.5;    // how long the auto transfer stays on. Change this.
+
+    private final DcMotorEx intake;
     private final DcMotor transfer;
     private boolean lastIntakeButton = false;
     private boolean lastTransferButton = false;
     private boolean intakeOn = false;
-    private boolean transferOn = false;
+    private boolean transferOn = false;      // manual toggle (R1)
+    private boolean autoActive = false;      // automatic, from intake current
+    private boolean armed = true;            // true once the current has dropped below the threshold
+    private double currentAmps = 0;
+    private final ElapsedTime autoTimer = new ElapsedTime();
 
     Intake(HardwareMap hardwareMap) {
-        intake   = hardwareMap.get(DcMotor.class, "IN");
+        intake   = hardwareMap.get(DcMotorEx.class, "IN");
         transfer = hardwareMap.get(DcMotor.class, "RT");
+        intake.setDirection(DcMotorSimple.Direction.FORWARD);
+        transfer.setDirection(DcMotorSimple.Direction.REVERSE);
     }
 
     void update(Control c) {
+        currentAmps = intake.getCurrent(CurrentUnit.AMPS);
+
         if (c.intakeToggle && !lastIntakeButton) {
             intakeOn = !intakeOn;
             intake.setPower(intakeOn ? 1.0 : 0.0);
         }
         if (c.transferToggle && !lastTransferButton) {
             transferOn = !transferOn;
-            transfer.setPower(transferOn ? 1.0 : 0.0);
         }
         lastIntakeButton = c.intakeToggle;
         lastTransferButton = c.transferToggle;
-        if (c.reverseIntake = true)
-            intake.setDirection(DcMotorSimple.Direction.FORWARD);
-            intake.setPower(1.0);
-        if (c.reverseIntake = false)
-            intake.setDirection(DcMotorSimple.Direction.REVERSE);
-            intake.setPower(0.0);
-        if (c.reverseTransfer = true)
-            transfer.setDirection(DcMotorSimple.Direction.FORWARD);
-            transfer.setPower(1.0);
-        if (c.reverseTransfer = false)
-            transfer.setDirection(DcMotorSimple.Direction.REVERSE);
-            transfer.setPower(0.0);
+
+        // Re-arm once the current has dropped below the threshold, so one high reading
+        // can't start the transfer again right after the timer ends.
+        if (currentAmps <= AUTO_TRANSFER_AMPS) armed = true;
+
+        // Start: intake running, current above the threshold, and armed
+        if (intakeOn && armed && currentAmps > AUTO_TRANSFER_AMPS) {
+            autoActive = true;
+            armed = false;
+            autoTimer.reset();
+        }
+
+        // Stop: time is up, or the intake was switched off
+        if (autoActive && (!intakeOn || autoTimer.seconds() >= AUTO_TRANSFER_SECONDS)) {
+            autoActive = false;
+        }
+
+        transfer.setPower((transferOn || autoActive) ? 1.0 : 0.0);
     }
+
+    double getCurrentAmps() { return currentAmps; }
+    boolean isAutoTransfer() { return autoActive; }
+    boolean isTransferRunning() { return transferOn || autoActive; }
 }
 
 class PollenShooter {
@@ -286,12 +308,10 @@ class PollenShooter {
     static final double SHOOTER_CPR = 28;
     static final double SHOOTER_TARGET_TICKS_PER_SEC = SHOOTER_TARGET_RPM * SHOOTER_CPR / 60.0;
     static final double ENCODER_CPR = 8192.0;
-    static final double GEAR_RATIO = 2.0;
+    static final double GEAR_RATIO = 2.0;   // encoder turns per turret turn
     static final double COUNTS_PER_RING_REV = ENCODER_CPR * GEAR_RATIO;
-    static final double TARGET_COUNTS = 2 * COUNTS_PER_RING_REV;
 
     // PIDF gains, in motor power per tick/sec. Tune live with gamepad2, then paste the printed values here.
-    // Starting kF = 1 / (free speed in ticks/sec). 6000 RPM motor at 28 CPR: 1 / 2800 = 0.000357
     static final int F = 0, P = 1, I = 2, D = 3;
     static final String[] NAMES = {"kF", "kP", "kI", "kD"};
     static final double[] STEPS = {0.00001, 0.0001, 0.000001, 0.00001};
@@ -310,8 +330,6 @@ class PollenShooter {
 
     private boolean lastShooterButton = false;
     private boolean shooterOn = false;
-    private boolean autoRotating = false;
-    private int startCounts = 0;
 
     PollenShooter(HardwareMap hardwareMap) {
         shooter = hardwareMap.get(DcMotorEx.class, "PS");
@@ -322,7 +340,6 @@ class PollenShooter {
         shooter.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         // Must be RUN_WITHOUT_ENCODER: the loop below sets the power itself,
         // and RUN_USING_ENCODER would add the hub's own velocity PID on top of it.
-        // The encoder can still be read in this mode.
         shooter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
 
         rotator.setDirection(DcMotorSimple.Direction.REVERSE);
@@ -366,19 +383,13 @@ class PollenShooter {
         shooter.setPower(power);
         lastMeasured = measured;
 
-        // Ring rotator
-        if (autoRotating && Math.abs(encoder.getCurrentPosition() - startCounts) >= TARGET_COUNTS) {
+        // PR rotator: full forward, full reverse, or stop. Only these three values are sent.
+        if (c.ringForward) {
+            rotator.setPower(1.0);
+        } else if (c.ringReverse) {
+            rotator.setPower(-1.0);
+        } else {
             rotator.setPower(0.0);
-            autoRotating = false;
-        }
-        if (!autoRotating) {
-            if (c.ringForward) {
-                rotator.setPower(1.0);
-            } else if (c.ringReverse) {
-                rotator.setPower(-1.0);
-            } else {
-                rotator.setPower(0.0);
-            }
         }
     }
 
@@ -427,6 +438,7 @@ class PollenHolder {
 
     boolean isReleased() { return released; }
 }
+
 class Telemetry {
     private final org.firstinspires.ftc.robotcore.external.Telemetry telemetry;
 
@@ -434,10 +446,10 @@ class Telemetry {
         this.telemetry = telemetry;
     }
 
-    void update(Drive drive, PollenShooter pollenShooter) {
+    void update(Drive drive, PollenShooter pollenShooter, Intake intake) {
         telemetry.addLine("1. Left joystick = robot direction");
         telemetry.addLine("1. Right joystick = turn robot");
-        telemetry.addLine("1. D-pad right/left = rotate servo (release to stop)");
+        telemetry.addLine("1+2. D-pad right/left = rotate PR (release to stop)");
         telemetry.addLine("1. X = reset field heading");
         telemetry.addLine("1. Share/Back = toggle field / robot relative");
         if (Drive.ENABLE_DRIVE_TO_TARGET) telemetry.addLine("1. △ hold = drive to target");
@@ -459,5 +471,8 @@ class Telemetry {
         telemetry.addData("kF / kP / kI / kD", "%.6f / %.6f / %.6f / %.6f",
                 pollenShooter.getGain(PollenShooter.F), pollenShooter.getGain(PollenShooter.P),
                 pollenShooter.getGain(PollenShooter.I), pollenShooter.getGain(PollenShooter.D));
+        telemetry.addData("Intake current (A)", "%.2f", intake.getCurrentAmps());
+        telemetry.addData("Transfer", intake.isTransferRunning()
+                ? (intake.isAutoTransfer() ? "ON (auto, intake current)" : "ON (manual)") : "off");
     }
 }
