@@ -39,9 +39,10 @@ public class Constants {
     public static PinpointConstants localizerConstants = new PinpointConstants()
             .hardwareMapName("DE")
             .distanceUnit(DistanceUnit.MM)
-            // Old code: odo.setOffsets(-84, -168, MM) -> (forward pod sideways offset, strafe pod forward offset)
-            .forwardPodY(-84)
-            .strafePodX(-168)
+            // Measured in the CAD (2026-12-02), same as Drive: odo.setOffsets(0.0, 32.0, MM)
+            // -> forward pod 0 mm sideways (on the centre line), strafe pod 32 mm in front of the centre
+            .forwardPodY(0)
+            .strafePodX(32)
             .encoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD)
             .forwardEncoderDirection(GoBildaPinpointDriver.EncoderDirection.FORWARD)
             .strafeEncoderDirection(GoBildaPinpointDriver.EncoderDirection.FORWARD);

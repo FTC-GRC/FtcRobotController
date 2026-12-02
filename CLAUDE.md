@@ -28,12 +28,12 @@ over clever ones.
 | Name | Device | Notes |
 |---|---|---|
 | `LF` `RF` `LR` `RR` | drive motors (mecanum) | left FORWARD, right REVERSE, BRAKE, RUN_USING_ENCODER |
-| `DE` | goBILDA Pinpoint | offsets (-84, -168) mm, goBILDA 4-bar pods, both encoders FORWARD |
+| `DE` | goBILDA Pinpoint | offsets (0, 32) mm (from CAD, see below), goBILDA 4-bar pods, both encoders FORWARD (not yet checked) |
 | `IN` | intake motor | REVERSE |
 | `RT` | transfer motor | REVERSE |
 | `PS` | shooter motor (DcMotorEx) | REVERSE, own PIDF loop (kF 0.00051, kP 0.0005), **3300 RPM**, 28 CPR |
-| `PR` | ring rotator CRServo | REVERSE |
-| `PE` | through-bore encoder on a motor port | 8192 CPR, gear ratio 2.0 |
+| `PR` | turret servo (Swyft, continuous) | REVERSE (`Turret.SERVO_DIRECTION`) |
+| `PE` | turret through-bore encoder on a motor port | 8192 CPR, 59T turret gear / 30T encoder gear = 1.967 |
 | `PH` | pollen holder servo | HOLD 0.0 / RELEASE 0.5 |
 
 Robot size: about 45 x 45 cm (17.7 in). The robot will have odometry pods.
@@ -60,6 +60,18 @@ Robot size: about 45 x 45 cm (17.7 in). The robot will have odometry pods.
 - `pedroPathing/Constants.java`: Pedro 2.1.2 setup (motors, Pinpoint, brake in teleop). Mass and velocities are
   **untuned placeholders**.
 - `Better.java`: older teleop with Limelight. Not the one in use.
+
+## Turret auto-aim (branch `claude-pablo`, not yet tested on the robot)
+- `Turret.java`: class `Field` (start pose, HIVE cell aim points, RED/BLUE by 180 deg rotation) and class `Turret`.
+- Robot reference point = drivetrain centre (midway between front and back axles, on the centre line). From the CAD
+  (2026-12-02): forward (X) pod 0 mm sideways, strafe (Y) pod 32 mm in front; turret axis 85.6 mm behind.
+- Field frame for teleop: same as below (inches, origin audience-left corner). BWLL INIT: D-pad left = RED, right = BLUE,
+  then the Pinpoint is set to the start pose. Practice start: back against our alliance wall, facing the HIVE, right side
+  touching the FLOWER at (0, 48) (blue: rotated). Teleop INIT always assumes the start spot; there is no auto -> teleop
+  pose handoff yet.
+- Turret angle 0 = shooter forward at power-on (the encoder counts from there), limits +/-180 deg.
+- Gamepad 2: Y auto-aim on/off, D-pad up/down far/audience cell, right stick trim, Back = reset pose on the start spot,
+  hold L1 + D-pad up/down = shooter gain tuning.
 
 ## Field geometry used for the auto (BIOBUZZ, from manual figures, +/- 1 in)
 Field is 144 x 144 in. Origin is the audience-left corner; x runs toward the blue wall, y away from the audience.

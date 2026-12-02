@@ -105,7 +105,9 @@ public class SimpleAuto extends LinearOpMode {
         hardwareMap.get(Servo.class, "PH").setPosition(HOLD_POS);
 
         odo = hardwareMap.get(GoBildaPinpointDriver.class, "DE");
-        odo.setOffsets(-84.0, -168.0, DistanceUnit.MM);
+        // Pod offsets measured in the CAD (2026-12-02) from the drivetrain centre (midway between the front and back
+        // axles, on the centre line): forward (X) pod 0.0 mm sideways, strafe (Y) pod 32.0 mm in FRONT of the centre.
+        odo.setOffsets(0.0, 32.0, DistanceUnit.MM);
         odo.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         odo.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.FORWARD,
                 GoBildaPinpointDriver.EncoderDirection.FORWARD);

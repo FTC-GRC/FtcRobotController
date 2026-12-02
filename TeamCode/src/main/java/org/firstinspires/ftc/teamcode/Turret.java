@@ -74,7 +74,8 @@ class Turret {
     static final double ENCODER_CPR = 8192.0;
     static final double ENCODER_TURNS_PER_TURRET_TURN = 59.0 / 30.0;   // 59T turret gear, 30T encoder gear (was 2.0)
     static final double COUNTS_PER_TURRET_DEG = ENCODER_CPR * ENCODER_TURNS_PER_TURRET_TURN / 360.0;
-    // Turret axis is 85.6 mm BEHIND the drivetrain centre, on the centre line (CAD: axis y 77.63, frame centre y -8.0).
+    // Turret axis is 85.6 mm BEHIND the drivetrain centre, on the centre line (CAD: axis y 77.63, centre y -8.0,
+    // midway between the front and back axles). The Pinpoint pod offsets are measured from the same centre.
     static final double TURRET_OFFSET_FORWARD_IN = -85.6 / 25.4;
     static final double TURRET_OFFSET_LEFT_IN    = 0.0;
 
