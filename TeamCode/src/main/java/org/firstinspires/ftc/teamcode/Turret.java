@@ -1,0 +1,220 @@
+package org.firstinspires.ftc.teamcode;
+
+import com.qualcomm.robotcore.hardware.CRServo;
+import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
+import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.util.ElapsedTime;
+import com.qualcomm.robotcore.util.Range;
+
+/**
+ * Field positions for BIOBUZZ, in INCHES, in the same field frame as the repo CLAUDE.md:
+ *   origin = audience-left corner, +x toward the BLUE wall, +y away from the audience.
+ *   Heading 0 = robot faces +x, counter-clockwise (turning left) is positive.
+ * The field is symmetric under a 180 deg rotation about its centre (72, 72), so every BLUE
+ * position is the RED one rotated: (x, y, h) -> (144 - x, 144 - y, h + 180).
+ */
+class Field {
+    enum Alliance { RED, BLUE }
+
+    static final double SIZE_IN = 144.0;
+
+    // ---------------- HIVE CELL targets (aim points, from the manual figures, +/- 1 in) ----------------
+    // RED HIVE centre x = 59.25. Each HIVE is 42.9 in long (y 50.55..93.45), cells are 12 in deep at
+    // both ends, so the cell centres are 6 in in from each end. Opening is 53.5-65.6 in up; only x/y
+    // matter for turning the turret.
+    static final double RED_HIVE_X       = 59.25;
+    static final double CELL_AUDIENCE_Y  = 72.0 - (42.9 / 2 - 6.0);   // 56.55
+    static final double CELL_FAR_Y       = 72.0 + (42.9 / 2 - 6.0);   // 87.45
+
+    // ---------------- START POSE (RED). TODO: confirm with the team ----------------
+    // Eva's start spot: robot against the RED alliance wall (x = 0), right next to (above, in the
+    // manual's top-down figure) the FLOWER on that wall at y = 48.
+    // These are the coordinates of the robot's Pinpoint tracking centre (the middle of the
+    // drivetrain, see Turret.TURRET_OFFSET_FORWARD_IN).
+    // ASSUMED until the team confirms: back of the robot against the wall, robot facing the HIVE (+x),
+    // robot's right side touching the FLOWER.
+    static final double ROBOT_BACK_TO_CENTRE_IN = 188.5 / 25.4;   // CAD: back C-channel y 180.5, drivetrain centre y -8.0 -> 7.42 in
+    static final double ROBOT_SIDE_TO_CENTRE_IN = 223.0 / 25.4;   // CAD: 446 mm over the plywood -> 8.78 in
+    static final double FLOWER_HALF_WIDTH_IN    = 4.0;            // TODO measure: FLOWER centre to the edge the robot touches
+    static final double RED_START_X  = ROBOT_BACK_TO_CENTRE_IN;
+    static final double RED_START_Y  = 48.0 + FLOWER_HALF_WIDTH_IN + ROBOT_SIDE_TO_CENTRE_IN;
+    static final double RED_START_HEADING_DEG = 0;               // facing +x (toward the HIVEs)
+
+    /** Heading the driver looks along from their ALLIANCE AREA (used for field-relative driving). */
+    static double driverHeadingDeg(Alliance a) { return a == Alliance.RED ? 0 : 180; }
+
+    static double startX(Alliance a)          { return a == Alliance.RED ? RED_START_X : SIZE_IN - RED_START_X; }
+    static double startY(Alliance a)          { return a == Alliance.RED ? RED_START_Y : SIZE_IN - RED_START_Y; }
+    static double startHeadingDeg(Alliance a) { return a == Alliance.RED ? RED_START_HEADING_DEG : RED_START_HEADING_DEG + 180; }
+
+    /** Our HIVE's cell. far = the cell away from the audience (for RED; rotated for BLUE). */
+    static double cellX(Alliance a)               { return a == Alliance.RED ? RED_HIVE_X : SIZE_IN - RED_HIVE_X; }
+    static double cellY(Alliance a, boolean far) {
+        // For BLUE the 180 deg rotation swaps which end is "far": we keep far = away from the audience
+        // in FIELD terms, so the driver's choice means the same physical end on both alliances.
+        return far ? CELL_FAR_Y : CELL_AUDIENCE_Y;
+    }
+    /** Upward-facing cell at the start of the match: RED = audience side, BLUE = far side. */
+    static boolean startCellIsFar(Alliance a) { return a == Alliance.BLUE; }
+}
+
+/**
+ * Turret: Swyft servo in continuous mode ("PR") turns the 59T turret gear through a 30T gear.
+ * A REV Through Bore encoder ("PE", on a motor port) sits on another 30T gear on the same 59T gear.
+ *
+ * Angles are robot-relative, in degrees, counter-clockwise seen from above:
+ *   0 = shooter points forward (intake side), +90 = left, -90 = right, +/-180 = back.
+ *
+ * Auto-aim: aimDeg = atan2(target - turret position) - robot heading + trim, then a PD loop
+ * plus a feedforward that counter-rotates the turret while the robot turns.
+ */
+class Turret {
+    // ---------------- Geometry (measured in the CAD, 2026-12-02) ----------------
+    static final double ENCODER_CPR = 8192.0;
+    static final double ENCODER_TURNS_PER_TURRET_TURN = 59.0 / 30.0;   // 59T turret gear, 30T encoder gear (was 2.0)
+    static final double COUNTS_PER_TURRET_DEG = ENCODER_CPR * ENCODER_TURNS_PER_TURRET_TURN / 360.0;
+    // Turret axis is 85.6 mm BEHIND the drivetrain centre, on the centre line (CAD: axis y 77.63, frame centre y -8.0).
+    static final double TURRET_OFFSET_FORWARD_IN = -85.6 / 25.4;
+    static final double TURRET_OFFSET_LEFT_IN    = 0.0;
+
+    // ---------------- Set on the robot ----------------
+    // Where the shooter points when the robot is switched on / INIT is pressed. The encoder only
+    // counts from there, so the turret MUST start in this position every time (mark it!).
+    static final double START_ANGLE_DEG = 0.0;             // TODO confirm with the team
+    // Cable limits: the turret never goes outside these (robot-relative, degrees).
+    static final double MIN_ANGLE_DEG = -180.0;            // TODO confirm with the team
+    static final double MAX_ANGLE_DEG =  180.0;
+    // Direction check (see the test steps in the telemetry / README):
+    //   hold gamepad D-pad LEFT in manual mode -> turret must turn LEFT (counter-clockwise from above),
+    //   and "Turret angle" must go UP.
+    static final DcMotorSimple.Direction SERVO_DIRECTION = DcMotorSimple.Direction.REVERSE;   // flip if it turns right
+    static final double ENCODER_SIGN = 1.0;                                                   // -1 if the angle goes down
+
+    // ---------------- Control (tune on the robot) ----------------
+    static final double KP = 0.015;          // power per degree of error
+    static final double KD = 0.0008;         // power per (degree/second) of error change
+    static final double KS = 0.05;           // small push to get past the servo's deadband
+    static final double KF_TURN = 0.0;       // power per (deg/s) of robot turning; start at 0, then try ~0.002
+    static final double TOLERANCE_DEG = 1.0; // inside this the turret counts as "on target"
+    static final double MAX_POWER = 1.0;
+    static final double MANUAL_POWER = 0.7;
+    static final double TRIM_RATE_DEG_S = 20.0;   // stick fully over = 20 deg/s of trim
+    static final double MAX_TRIM_DEG = 15.0;
+
+    private final CRServo servo;
+    private final DcMotor encoder;
+    private final ElapsedTime timer = new ElapsedTime();
+
+    private boolean autoAim = true;
+    private boolean lastToggle = false, lastFar = false, lastAudience = false;
+    private boolean targetFar;
+    private double trimDeg = 0;
+    private double lastErr = 0;
+    private boolean haveLastErr = false;
+
+    // For telemetry
+    private double angleDeg = START_ANGLE_DEG, aimDeg = 0, targetDeg = 0, power = 0, distanceIn = 0;
+    private boolean clamped = false;
+    private String status = "";
+
+    Turret(HardwareMap hardwareMap, Field.Alliance alliance) {
+        servo   = hardwareMap.get(CRServo.class, "PR");
+        encoder = hardwareMap.get(DcMotor.class, "PE");
+        servo.setDirection(SERVO_DIRECTION);
+        encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // turret must be at START_ANGLE_DEG now
+        encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        targetFar = Field.startCellIsFar(alliance);
+    }
+
+    void setAlliance(Field.Alliance alliance) { targetFar = Field.startCellIsFar(alliance); }
+
+    /**
+     * @param xIn, yIn, headingRad  robot pose on the field (Pinpoint tracking centre)
+     * @param headingVelDegS        robot turn rate, counter-clockwise positive
+     * @param poseOk                false if the Pinpoint isn't READY: then auto-aim holds still
+     */
+    void update(Control c, Field.Alliance alliance, double xIn, double yIn, double headingRad,
+                double headingVelDegS, boolean poseOk) {
+        double dt = Range.clip(timer.seconds(), 1e-3, 0.1);
+        timer.reset();
+
+        // ---- Buttons ----
+        if (c.autoAimToggle && !lastToggle) { autoAim = !autoAim; haveLastErr = false; }
+        if (c.cellFar && !lastFar)           targetFar = true;
+        if (c.cellAudience && !lastAudience) targetFar = false;
+        lastToggle = c.autoAimToggle; lastFar = c.cellFar; lastAudience = c.cellAudience;
+        trimDeg = Range.clip(trimDeg - c.trim * TRIM_RATE_DEG_S * dt, -MAX_TRIM_DEG, MAX_TRIM_DEG);   // stick right = aim right
+        if (c.trimReset) trimDeg = 0;
+
+        angleDeg = START_ANGLE_DEG + ENCODER_SIGN * encoder.getCurrentPosition() / COUNTS_PER_TURRET_DEG;
+
+        // ---- Aim math (always computed, so it can be checked on telemetry with auto-aim off) ----
+        double cos = Math.cos(headingRad), sin = Math.sin(headingRad);
+        double turretX = xIn + TURRET_OFFSET_FORWARD_IN * cos - TURRET_OFFSET_LEFT_IN * sin;
+        double turretY = yIn + TURRET_OFFSET_FORWARD_IN * sin + TURRET_OFFSET_LEFT_IN * cos;
+        double dx = Field.cellX(alliance) - turretX;
+        double dy = Field.cellY(alliance, targetFar) - turretY;
+        distanceIn = Math.hypot(dx, dy);
+        aimDeg = wrapDeg(Math.toDegrees(Math.atan2(dy, dx) - headingRad) + trimDeg);
+        targetDeg = chooseWithinLimits(aimDeg, angleDeg);
+        clamped = Math.abs(wrapDeg(targetDeg - aimDeg)) > 0.5;
+
+        // ---- Output ----
+        if (!autoAim) {
+            status = "MANUAL (D-pad left/right)";
+            power = c.turretLeft ? MANUAL_POWER : c.turretRight ? -MANUAL_POWER : 0;
+            haveLastErr = false;
+        } else if (!poseOk) {
+            status = "AUTO: no odometry, holding";
+            power = 0;
+            haveLastErr = false;
+        } else {
+            double err = targetDeg - angleDeg;
+            double dErr = haveLastErr ? (err - lastErr) / dt : 0;
+            lastErr = err;
+            haveLastErr = true;
+            double ff = -KF_TURN * headingVelDegS;   // robot turns left -> turret turns right to stay on target
+            power = KP * err + KD * dErr + ff;
+            if (Math.abs(err) > TOLERANCE_DEG) power += Math.signum(err) * KS;
+            power = Range.clip(power, -MAX_POWER, MAX_POWER);
+            status = clamped ? "AUTO: target past cable limit" : (Math.abs(err) <= TOLERANCE_DEG ? "AUTO: ON TARGET" : "AUTO: turning");
+        }
+        // Cable limits, also in manual mode
+        if (angleDeg >= MAX_ANGLE_DEG && power > 0) power = 0;
+        if (angleDeg <= MIN_ANGLE_DEG && power < 0) power = 0;
+        servo.setPower(power);
+    }
+
+    /** Of all the ways to reach aimDeg (aim, aim +/- 360, ...), the one inside the cable limits closest to now. */
+    static double chooseWithinLimits(double aimDeg, double currentDeg) {
+        double best = Double.NaN;
+        for (int k = -2; k <= 2; k++) {
+            double candidate = aimDeg + 360.0 * k;
+            if (candidate < MIN_ANGLE_DEG || candidate > MAX_ANGLE_DEG) continue;
+            if (Double.isNaN(best) || Math.abs(candidate - currentDeg) < Math.abs(best - currentDeg)) best = candidate;
+        }
+        if (!Double.isNaN(best)) return best;
+        // Not reachable: stop at whichever limit is closer to the aim (by angle).
+        return Math.abs(wrapDeg(aimDeg - MIN_ANGLE_DEG)) < Math.abs(wrapDeg(aimDeg - MAX_ANGLE_DEG)) ? MIN_ANGLE_DEG : MAX_ANGLE_DEG;
+    }
+
+    static double wrapDeg(double deg) {
+        deg = deg % 360.0;
+        if (deg > 180) deg -= 360;
+        if (deg <= -180) deg += 360;
+        return deg;
+    }
+
+    void stop() { servo.setPower(0); }
+
+    boolean isAutoAim()    { return autoAim; }
+    boolean isTargetFar()  { return targetFar; }
+    double getAngleDeg()   { return angleDeg; }
+    double getAimDeg()     { return aimDeg; }
+    double getTargetDeg()  { return targetDeg; }
+    double getTrimDeg()    { return trimDeg; }
+    double getPower()      { return power; }
+    double getDistanceIn() { return distanceIn; }
+    String getStatus()     { return status; }
+}
