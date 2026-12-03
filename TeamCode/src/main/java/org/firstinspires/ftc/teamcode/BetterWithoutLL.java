@@ -350,7 +350,7 @@ class Intake {
     Intake(HardwareMap hardwareMap) {
         intake   = hardwareMap.get(DcMotorEx.class, "IN");
         transfer = hardwareMap.get(DcMotor.class, "RT");
-        intake.setDirection(DcMotorSimple.Direction.FORWARD);
+        intake.setDirection(DcMotorSimple.Direction.REVERSE);   // flipped 2026-12-03 (Eva): intake ran the wrong way
         transfer.setDirection(DcMotorSimple.Direction.REVERSE);
     }
 
