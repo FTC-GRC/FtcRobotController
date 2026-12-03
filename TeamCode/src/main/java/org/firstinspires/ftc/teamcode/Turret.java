@@ -114,6 +114,7 @@ class Turret {
 
     private boolean autoAim = false;   // starts in MANUAL: driver 2 presses Y to turn auto-aim on
     private String fault = "";
+    private int rawCounts = 0;
     private final ElapsedTime checkTimer = new ElapsedTime();
     private double checkStartAngle = 0, checkPowerSum = 0;
     private int checkSamples = 0;
@@ -157,7 +158,8 @@ class Turret {
         trimDeg = Range.clip(trimDeg - c.trim * TRIM_RATE_DEG_S * dt, -MAX_TRIM_DEG, MAX_TRIM_DEG);   // stick right = aim right
         if (c.trimReset) trimDeg = 0;
 
-        angleDeg = START_ANGLE_DEG + ENCODER_SIGN * encoder.getCurrentPosition() / COUNTS_PER_TURRET_DEG;
+        rawCounts = encoder.getCurrentPosition();
+        angleDeg = START_ANGLE_DEG + ENCODER_SIGN * rawCounts / COUNTS_PER_TURRET_DEG;
 
         // ---- Aim math (always computed, so it can be checked on telemetry with auto-aim off) ----
         double cos = Math.cos(headingRad), sin = Math.sin(headingRad);
@@ -192,8 +194,8 @@ class Turret {
             checkRunaway();
         }
         // Cable limits, also in manual mode
-        if (angleDeg >= MAX_ANGLE_DEG && power > 0) power = 0;
-        if (angleDeg <= MIN_ANGLE_DEG && power < 0) power = 0;
+        if (angleDeg >= MAX_ANGLE_DEG && power > 0) { power = 0; status += " | blocked: at LEFT cable limit"; }
+        if (angleDeg <= MIN_ANGLE_DEG && power < 0) { power = 0; status += " | blocked: at RIGHT cable limit"; }
         servo.setPower(power);
     }
 
@@ -250,6 +252,7 @@ class Turret {
     boolean isAutoAim()    { return autoAim; }
     boolean isTargetFar()  { return targetFar; }
     double getAngleDeg()   { return angleDeg; }
+    int getRawCounts()     { return rawCounts; }
     double getAimDeg()     { return aimDeg; }
     double getTargetDeg()  { return targetDeg; }
     double getTrimDeg()    { return trimDeg; }

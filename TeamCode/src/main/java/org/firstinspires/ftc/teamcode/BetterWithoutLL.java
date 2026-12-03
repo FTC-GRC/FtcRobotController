@@ -516,6 +516,7 @@ class Telemetry {
         telemetry.addData("Turret", turret.getStatus());
         telemetry.addData("Aiming at", (turret.isTargetFar() ? "FAR" : "AUDIENCE") + " cell, %.0f in away", turret.getDistanceIn());
         telemetry.addData("Turret angle / target (deg)", "%.1f / %.1f", turret.getAngleDeg(), turret.getTargetDeg());
+        telemetry.addData("Turret encoder PE (raw counts)", turret.getRawCounts());
         telemetry.addData("Aim (deg) / trim (deg) / power", "%.1f / %.1f / %.2f", turret.getAimDeg(), turret.getTrimDeg(), turret.getPower());
         telemetry.addLine("2. Y = auto-aim on/off, D-pad up/down = far/audience cell");
         telemetry.addLine("2. Right stick = trim (press = reset), Back = reset pose (on start spot)");
