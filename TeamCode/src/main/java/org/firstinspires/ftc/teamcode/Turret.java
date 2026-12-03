@@ -90,7 +90,7 @@ class Turret {
     //   hold gamepad D-pad LEFT in manual mode -> turret must turn LEFT (counter-clockwise from above),
     //   and "Turret angle" must go UP.
     static final DcMotorSimple.Direction SERVO_DIRECTION = DcMotorSimple.Direction.REVERSE;   // flip if it turns right
-    static final double ENCODER_SIGN = 1.0;                                                   // -1 if the angle goes down
+    static final double ENCODER_SIGN = -1.0;   // robot test 2026-12-03: turning LEFT made the raw count go DOWN
 
     // ---------------- Control (tune on the robot) ----------------
     static final double KP = 0.015;          // power per degree of error
