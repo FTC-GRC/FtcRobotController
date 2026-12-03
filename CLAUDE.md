@@ -32,7 +32,7 @@ over clever ones.
 | `IN` | intake motor | REVERSE (teleop, flipped back 2026-12-03) |
 | `RT` | transfer motor | REVERSE |
 | `PS` | shooter motor (DcMotorEx) | REVERSE, own PIDF loop (kF 0.00051, kP 0.0005), **3300 RPM**, 28 CPR |
-| `PR` | turret servo (Swyft, continuous) | REVERSE (`Turret.SERVO_DIRECTION`) |
+| `PR` | turret servo (SWYFT Torque, continuous mode, 89 RPM) | REVERSE (`Turret.SERVO_DIRECTION`); measured by the "Turret Calibrate" OpMode, numbers saved on the Control Hub |
 | `PE` | turret through-bore encoder on a motor port | 8192 CPR, 59T turret gear / 30T encoder gear = 1.967 |
 | `PH` | pollen holder servo | HOLD 0.0 / RELEASE 0.5 |
 
@@ -70,11 +70,18 @@ Robot size: about 45 x 45 cm (17.7 in). The robot will have odometry pods.
   touching the FLOWER at (0, 48) (blue: rotated). Teleop INIT always assumes the start spot; there is no auto -> teleop
   pose handoff yet.
 - Turret angle 0 = shooter forward at power-on (the encoder counts from there), limits +/-180 deg.
-- Turret starts in MANUAL; G2 Y turns auto-aim on. Safety: if it pushes for 0.4 s and the encoder does not follow
-  (no movement or wrong way), auto-aim switches off and the Turret line says why (added after the turret spun
-  nonstop on the first test, 2026-12-03).
+- Turret control (rewritten 2026-12-03): speed-based, not a PD on raw power. Wanted speed = aim gain x error (capped
+  180 deg/s) minus the robot's turn rate; `TurretCalibration.powerFor()` converts it to servo power using the servo's
+  measured neutral, breakaway power, deg/s per power and saturation power. Those come from the **"Turret Calibrate"**
+  OpMode, which saves them to `turret_calibration.txt` in the Control Hub's settings folder; BWLL loads it at INIT and
+  refuses auto-aim without it. Why: the CR servo has a deadband, creeps at power 0, and is at full speed (~270 deg/s on
+  the turret) from about 0.55 power with the SDK's 600-2400 us pulse range, so the old PD either stopped short or shook.
+- Turret starts in MANUAL (D-pad turns at 90 deg/s and holds the angle when released); G2 Y turns auto-aim on.
+  Safety: if it asks for speed for 0.5 s and the encoder does not follow (no movement or wrong way), it stops and the
+  Turret line says why.
 - Gamepad 2: Y auto-aim on/off, D-pad up/down far/audience cell, right stick trim, Back = reset pose on the start spot,
-  hold L1 + D-pad up/down = shooter gain tuning.
+  hold L1 + D-pad up/down = shooter gain tuning,
+  hold L1 + D-pad right/left = turret aim gain x1.25 / x0.8.
 
 ## Field geometry used for the auto (BIOBUZZ, from manual figures, +/- 1 in)
 Field is 144 x 144 in. Origin is the audience-left corner; x runs toward the blue wall, y away from the audience.

@@ -118,8 +118,8 @@ class Control {
     boolean tuneNext;        // gamepad2 right bumper: select next gain
     boolean tuneUp;          // gamepad2 L1 held + D-pad up
     boolean tuneDown;        // gamepad2 L1 held + D-pad down
-    boolean kpUp;            // gamepad2 L1 held + D-pad right: turret auto-aim KP x1.25
-    boolean kpDown;          // gamepad2 L1 held + D-pad left:  turret auto-aim KP x0.8
+    boolean kpUp;            // gamepad2 L1 held + D-pad right: turret aim gain x1.25
+    boolean kpDown;          // gamepad2 L1 held + D-pad left:  turret aim gain x0.8
     boolean holderToggle;    // L1
     boolean driveToTarget;   // Y (hold), only if Drive.ENABLE_DRIVE_TO_TARGET
     boolean driveModeToggle; // Share / Back: field-relative <-> robot-relative
@@ -522,15 +522,16 @@ class Telemetry {
                 Math.toDegrees(drive.getHeadingRad()), drive.getHeadingVelocityDegS());
         telemetry.addData("Aiming at", (turret.isTargetFar() ? "FAR" : "AUDIENCE") + " cell, %.0f in away", turret.getDistanceIn());
         telemetry.addData("Turret angle / target (deg)", "%.1f / %.1f", turret.getAngleDeg(), turret.getTargetDeg());
+        telemetry.addData("Turret speed wanted / measured (deg/s)", "%.0f / %.0f", turret.getWantSpeedDegS(), turret.getSpeedDegS());
+        telemetry.addData("Turret power / stiction boost", "%.3f / %.3f", turret.getPower(), turret.getBoost());
+        telemetry.addData("Aim (deg) / trim (deg)", "%.1f / %.1f", turret.getAimDeg(), turret.getTrimDeg());
         telemetry.addData("Turret encoder PE (raw counts)", turret.getRawCounts());
-        telemetry.addData("Aim (deg) / trim (deg) / power", "%.1f / %.1f / %.2f", turret.getAimDeg(), turret.getTrimDeg(), turret.getPower());
-        telemetry.addData("Turret KP (G2 L1 + D-pad right/left)", "%.4f", turret.getKp());
-        telemetry.addData("Turret error / speed (deg, deg/s)", "%.1f / %.0f", turret.getErrDeg(), turret.getSpeedDegS());
-        telemetry.addData("Turret deg/s per power", "%.0f%s", turret.getDegSPerPower(), turret.isLearned() ? " (measured)" : " (guess: hold D-pad left 1 s in MANUAL)");
+        telemetry.addData("Aim gain (G2 L1 + D-pad right/left)", "%.1f deg/s per deg", turret.getAimGain());
+        telemetry.addData("Turret servo", turret.getCalibration());
         telemetry.addData("Robot turn rate (deg/s) / loop (ms)", "%.0f / %.0f", drive.getHeadingVelocityDegS(), turret.getLoopMs());
         telemetry.addLine("2. Y = auto-aim on/off, D-pad up/down = far/audience cell");
         telemetry.addLine("2. Right stick = trim (press = reset), Back = reset pose (on start spot)");
-        telemetry.addLine("1+2. D-pad left/right = turn turret (manual mode only)");
+        telemetry.addLine("1+2. D-pad left/right = turn turret (manual mode, it holds when released)");
         telemetry.addLine("1. Left joystick = robot direction");
         telemetry.addLine("1. Right joystick = turn robot");
         telemetry.addLine("1. A = reset field heading");

@@ -2,10 +2,16 @@ package org.firstinspires.ftc.teamcode;
 
 import com.qualcomm.robotcore.hardware.CRServo;
 import com.qualcomm.robotcore.hardware.DcMotor;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
+import com.qualcomm.robotcore.util.ReadWriteFile;
+import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
+
+import java.io.File;
+import java.util.Locale;
 
 /**
  * Field positions for BIOBUZZ, in INCHES, in the same field frame as the repo CLAUDE.md:
@@ -60,98 +66,164 @@ class Field {
 }
 
 /**
- * Turret: Swyft servo in continuous mode ("PR") turns the 59T turret gear through a 30T gear.
+ * Numbers that describe the turret servo, measured on the robot by the "Turret Calibrate" OpMode and saved in a
+ * file on the Control Hub, so nothing has to be typed over. All powers are CRServo powers (-1..1).
+ *
+ *   neutral       power at which the servo really stands still (its centre is rarely exactly 0)
+ *   minPower      extra power (on top of neutral) that the turret needs before it starts to turn (deadband + friction)
+ *   degSPerPower  turret speed (deg/s) per unit of power ABOVE minPower
+ *   maxPower      extra power above which the turret doesn't get any faster (servo at full speed)
+ */
+class TurretCalibration {
+    static final String FILE_NAME = "turret_calibration.txt";
+
+    double neutral = 0, minPower = 0.10, degSPerPower = 500, maxPower = 0.5;
+    boolean fromFile = false;
+
+    static TurretCalibration load() {
+        TurretCalibration c = new TurretCalibration();
+        try {
+            File f = AppUtil.getInstance().getSettingsFile(FILE_NAME);
+            if (!f.exists()) return c;
+            for (String part : ReadWriteFile.readFile(f).trim().split(";")) {
+                String[] kv = part.split("=");
+                if (kv.length != 2) continue;
+                double v = Double.parseDouble(kv[1].trim());
+                switch (kv[0].trim()) {
+                    case "neutral":      c.neutral = v; break;
+                    case "minPower":     c.minPower = v; break;
+                    case "degSPerPower": c.degSPerPower = v; break;
+                    case "maxPower":     c.maxPower = v; break;
+                }
+            }
+            c.fromFile = c.degSPerPower > 0 && c.maxPower > c.minPower;
+        } catch (Exception e) {
+            c = new TurretCalibration();   // unreadable file: defaults, not calibrated
+        }
+        return c;
+    }
+
+    void save() {
+        File f = AppUtil.getInstance().getSettingsFile(FILE_NAME);
+        ReadWriteFile.writeFile(f, String.format(Locale.US,
+                "neutral=%.4f;minPower=%.4f;degSPerPower=%.1f;maxPower=%.4f", neutral, minPower, degSPerPower, maxPower));
+        fromFile = true;
+    }
+
+    /**
+     * The servo power that should make the turret turn at speedDegS (counter-clockwise positive).
+     * The inverse of what the calibration measured: below 1 deg/s = stand still.
+     */
+    double powerFor(double speedDegS) {
+        if (Math.abs(speedDegS) < 1.0) return neutral;
+        double extra = Math.min(minPower + Math.abs(speedDegS) / degSPerPower, maxPower);
+        return neutral + Math.signum(speedDegS) * extra;
+    }
+
+    /** Fastest the turret can turn (deg/s). */
+    double maxSpeedDegS() { return (maxPower - minPower) * degSPerPower; }
+
+    String describe() {
+        return String.format(Locale.US, "%s: neutral %.3f, min %.3f, %.0f deg/s per power, max %.2f (%.0f deg/s)",
+                fromFile ? "measured" : "NOT CALIBRATED", neutral, minPower, degSPerPower, maxPower, maxSpeedDegS());
+    }
+}
+
+/**
+ * Turret: SWYFT Torque servo in continuous mode ("PR") turns the 59T turret gear through a 30T gear.
  * A REV Through Bore encoder ("PE", on a motor port) sits on another 30T gear on the same 59T gear.
  *
  * Angles are robot-relative, in degrees, counter-clockwise seen from above:
  *   0 = shooter points forward (intake side), +90 = left, -90 = right, +/-180 = back.
  *
- * Auto-aim: aimDeg = atan2(target - turret position) - robot heading + trim, then a PD loop
- * plus a feedforward that counter-rotates the turret while the robot turns.
+ * WHY IT IS BUILT LIKE THIS (rewritten 2026-12-03 after the turret shook, overshot, and stopped 14 deg short):
+ * a continuous servo is not a motor. It ignores small powers (deadband), it can creep at power 0 (its centre is not
+ * exactly 0), and with the SDK's default 600-2400 us pulse range it is already at full speed (~270 deg/s on the
+ * turret) at about 0.55 power. A PD loop on raw power can't work with that: small errors give a power inside the
+ * deadband (stops short), slightly bigger ones give full speed (overshoot, shaking).
+ *
+ * So the control is in SPEED, not power:
+ *   wanted turret speed = AIM_GAIN x error (capped at MAX_SPEED), minus the robot's own turn rate,
+ * and TurretCalibration.powerFor() turns that speed into the servo power, using the numbers the "Turret Calibrate"
+ * OpMode measured. That's the whole controller: one gain, no ramp, no D term, no learning.
+ * Manual mode (D-pad) asks for a fixed speed and HOLDS the angle when the D-pad is released.
  */
 class Turret {
     // ---------------- Geometry (measured in the CAD, 2026-12-02) ----------------
     static final double ENCODER_CPR = 8192.0;
-    static final double ENCODER_TURNS_PER_TURRET_TURN = 59.0 / 30.0;   // 59T turret gear, 30T encoder gear (was 2.0)
-    static final double COUNTS_PER_TURRET_DEG = ENCODER_CPR * ENCODER_TURNS_PER_TURRET_TURN / 360.0;
+    static final double ENCODER_TURNS_PER_TURRET_TURN = 59.0 / 30.0;   // 59T turret gear, 30T encoder gear. CHECK on the robot (test step 2)
+    static final double COUNTS_PER_TURRET_DEG = ENCODER_CPR * ENCODER_TURNS_PER_TURRET_TURN / 360.0;   // 44.75
     // Turret axis is 85.6 mm BEHIND the drivetrain centre, on the centre line (CAD: axis y 77.63, centre y -8.0,
     // midway between the front and back axles). The Pinpoint pod offsets are measured from the same centre.
     static final double TURRET_OFFSET_FORWARD_IN = -85.6 / 25.4;
     static final double TURRET_OFFSET_LEFT_IN    = 0.0;
 
     // ---------------- Set on the robot ----------------
-    // Where the shooter points when the robot is switched on / INIT is pressed. The encoder only
-    // counts from there, so the turret MUST start in this position every time (mark it!).
-    static final double START_ANGLE_DEG = 0.0;             // TODO confirm with the team
+    // Where the shooter points when INIT is pressed. The encoder counts from there, so the turret MUST point
+    // straight forward at every INIT (put a mark on the robot and on the turret).
+    static final double START_ANGLE_DEG = 0.0;
     // Cable limits: the turret never goes outside these (robot-relative, degrees).
-    static final double MIN_ANGLE_DEG = -180.0;            // TODO confirm with the team
+    static final double MIN_ANGLE_DEG = -180.0;
     static final double MAX_ANGLE_DEG =  180.0;
-    // Direction check (see the test steps in the telemetry / README):
-    //   hold gamepad D-pad LEFT in manual mode -> turret must turn LEFT (counter-clockwise from above),
-    //   and "Turret angle" must go UP.
-    static final DcMotorSimple.Direction SERVO_DIRECTION = DcMotorSimple.Direction.REVERSE;   // flip if it turns right
-    static final double ENCODER_SIGN = -1.0;   // robot test 2026-12-03: turning LEFT made the raw count go DOWN
+    // Directions (test step 1 in "Turret Calibrate"): D-pad LEFT must turn the turret LEFT (counter-clockwise seen
+    // from above) AND make the angle go UP.
+    //   turret turns RIGHT on D-pad left  -> flip SERVO_DIRECTION
+    //   turret turns left but the angle goes DOWN -> flip ENCODER_SIGN
+    static final DcMotorSimple.Direction SERVO_DIRECTION = DcMotorSimple.Direction.REVERSE;
+    static final double ENCODER_SIGN = -1.0;
 
-    // ---------------- Control (tune on the robot) ----------------
-    // 2026-12-03: KP 0.015 / KS 0.05 / tolerance 1 deg made the turret shake hard on the robot.
-    // KP can be changed live: gamepad 2 hold L1 + D-pad right (x1.25) / left (x0.8). Write the good value here.
-    static final double KP_START = 0.006;    // power per degree of error
-    // Video 2 (2026-12-03): standing still it swung +/-25 deg at ~200 deg/s -> much more braking needed.
-    static final double KD_PER_KP = 0.25;    // KD = KP * this (braking, on the measured turret speed)
-    static final double KS = 0.03;           // small push to get past the servo's deadband
-    static final double TOLERANCE_DEG = 2.0; // once inside this: on target, stop pushing (stops the shaking)
-    static final double RESTART_DEG = 4.0;   // ...and only start correcting again past this (hysteresis)
-    // Robot-turn feedforward: the turret counter-turns at the robot's turn rate. Needs the turret's speed per unit
-    // power, which the code measures itself while D-pad left/right is held in MANUAL (start value = a guess).
-    // Video 1: ~60 deg/s per power, video 2: ~400. Not linear; the "Turret Test" OpMode measures the real curve.
-    static final double START_DEG_S_PER_POWER = 250.0;
-    static final double MAX_POWER = 0.6;     // auto-aim power limit (video 2: power 0.85 already gave ~345 deg/s)
-    static final double MAX_FF_POWER = 0.4;  // cap on the robot-turn feedforward
-    static final double SOFT_LIMIT_DEG = 40; // slow down over the last 40 deg before a cable limit (it overshot to 195)
-    static final double MAX_POWER_CHANGE_PER_S = 4.0;   // power ramp: 0 -> 0.6 in 0.15 s, no sudden flips
-    static final double SPEED_FILTER = 0.3;  // 0..1, smoothing of the measured turret speed
-    static final double MANUAL_POWER = 0.7;
-    static final double TRIM_RATE_DEG_S = 20.0;   // stick fully over = 20 deg/s of trim
+    // ---------------- Control ----------------
+    static final double AIM_GAIN_START = 5.0;      // deg/s of turret speed per deg of error (10 deg off -> 50 deg/s)
+    static final double MAX_SPEED_DEG_S = 180.0;   // auto-aim speed cap (the servo can do ~270 on the turret)
+    static final double MANUAL_SPEED_DEG_S = 90.0; // D-pad speed
+    static final double ON_TARGET_DEG = 1.0;       // inside this: stop correcting...
+    static final double RESTART_DEG = 2.5;         // ...until the error is bigger than this again (no buzzing around 0)
+    // Stiction help: if the turret should move but doesn't, add power slowly until it does.
+    static final double STUCK_SPEED_DEG_S = 5.0;
+    static final double BOOST_RATE_PER_S = 0.3;
+    static final double MAX_BOOST = 0.15;
+    static final double TRIM_RATE_DEG_S = 20.0;    // stick fully over = 20 deg/s of trim
     static final double MAX_TRIM_DEG = 15.0;
-    // Safety: in auto-aim, if the turret is pushed for CHECK_TIME_S and the encoder doesn't follow
-    // (no movement, or movement the wrong way), auto-aim switches itself off.
-    static final double CHECK_TIME_S = 0.6;
-    static final double CHECK_MIN_POWER = 0.25;   // only judge while it is really pushing (low power may not move the servo)
-    static final double CHECK_MIN_MOVE_DEG = 1.0;
+    static final double UNCALIBRATED_MANUAL_POWER = 0.3;
+    // Safety: if it asks for a real speed for CHECK_TIME_S and the encoder doesn't follow (no movement, or the
+    // wrong way), the turret stops and the Turret line says why.
+    static final double CHECK_TIME_S = 0.5;
+    static final double CHECK_MIN_SPEED_DEG_S = 30.0;
+    static final double CHECK_MIN_MOVE_DEG = 2.0;
 
     private final CRServo servo;
-    private final DcMotor encoder;
+    private final DcMotorEx encoder;
+    private final TurretCalibration cal;
     private final ElapsedTime timer = new ElapsedTime();
+    private final ElapsedTime checkTimer = new ElapsedTime();
 
     private boolean autoAim = false;   // starts in MANUAL: driver 2 presses Y to turn auto-aim on
-    private String fault = "";
-    private int rawCounts = 0;
-    private final ElapsedTime checkTimer = new ElapsedTime();
-    private double checkStartAngle = 0, checkPowerSum = 0;
-    private int checkSamples = 0;
-    private boolean lastToggle = false, lastFar = false, lastAudience = false;
     private boolean targetFar;
     private double trimDeg = 0;
-    private double kp = KP_START;
-    private boolean lastKpUp = false, lastKpDown = false;
-    private double lastAngle = 0, speedDegS = 0;
-    private double degSPerPower = START_DEG_S_PER_POWER;
-    private boolean learned = false, onTarget = false;
-    private double errDeg = 0, loopMs = 0;
-    private final ElapsedTime manualHold = new ElapsedTime();
-    private boolean haveLastErr = false;
+    private double aimGain = AIM_GAIN_START;
+    private boolean lastToggle = false, lastFar = false, lastAudience = false, lastGainUp = false, lastGainDown = false;
+
+    private boolean holding = false, onTarget = false;
+    private double holdDeg = START_ANGLE_DEG;
+    private double boost = 0;
+    private String fault = "";
+    private double checkStartAngle = 0, checkSpeedSum = 0;
+    private int checkSamples = 0;
 
     // For telemetry
-    private double angleDeg = START_ANGLE_DEG, aimDeg = 0, targetDeg = 0, power = 0, distanceIn = 0;
+    private int rawCounts = 0;
+    private double angleDeg = START_ANGLE_DEG, speedDegS = 0, wantSpeedDegS = 0, aimDeg = 0, targetDeg = 0;
+    private double errDeg = 0, power = 0, distanceIn = 0, loopMs = 0;
     private boolean clamped = false;
     private String status = "";
 
     Turret(HardwareMap hardwareMap, Field.Alliance alliance) {
         servo   = hardwareMap.get(CRServo.class, "PR");
-        encoder = hardwareMap.get(DcMotor.class, "PE");
+        encoder = hardwareMap.get(DcMotorEx.class, "PE");
         servo.setDirection(SERVO_DIRECTION);
-        encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // turret must be at START_ANGLE_DEG now
+        encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);   // turret must point straight forward now
         encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        cal = TurretCalibration.load();
         targetFar = Field.startCellIsFar(alliance);
     }
 
@@ -169,23 +241,23 @@ class Turret {
         timer.reset();
 
         // ---- Buttons ----
-        if (c.autoAimToggle && !lastToggle) { autoAim = !autoAim; haveLastErr = false; fault = ""; resetCheck(); }
+        if (c.autoAimToggle && !lastToggle) {
+            autoAim = !autoAim && cal.fromFile;   // auto-aim only with a measured servo
+            fault = ""; holding = false; onTarget = false; boost = 0; resetCheck();
+        }
         if (c.cellFar && !lastFar)           targetFar = true;
         if (c.cellAudience && !lastAudience) targetFar = false;
+        if (c.kpUp && !lastGainUp)           aimGain = Math.min(aimGain * 1.25, 15.0);
+        if (c.kpDown && !lastGainDown)       aimGain = Math.max(aimGain * 0.8, 1.0);
         lastToggle = c.autoAimToggle; lastFar = c.cellFar; lastAudience = c.cellAudience;
+        lastGainUp = c.kpUp; lastGainDown = c.kpDown;
         trimDeg = Range.clip(trimDeg - c.trim * TRIM_RATE_DEG_S * dt, -MAX_TRIM_DEG, MAX_TRIM_DEG);   // stick right = aim right
         if (c.trimReset) trimDeg = 0;
 
-        if (c.kpUp && !lastKpUp)     kp = Math.min(kp * 1.25, 0.05);
-        if (c.kpDown && !lastKpDown) kp = Math.max(kp * 0.8, 0.001);
-        lastKpUp = c.kpUp; lastKpDown = c.kpDown;
-
+        // ---- Sensors ----
         rawCounts = encoder.getCurrentPosition();
-        angleDeg = START_ANGLE_DEG + ENCODER_SIGN * rawCounts / COUNTS_PER_TURRET_DEG;
-        double rawSpeed = haveLastErr ? (angleDeg - lastAngle) / dt : 0;
-        speedDegS += SPEED_FILTER * (rawSpeed - speedDegS);
-        lastAngle = angleDeg;
-        haveLastErr = true;
+        angleDeg  = START_ANGLE_DEG + ENCODER_SIGN * rawCounts / COUNTS_PER_TURRET_DEG;
+        speedDegS = ENCODER_SIGN * encoder.getVelocity() / COUNTS_PER_TURRET_DEG;   // measured by the hub itself
 
         // ---- Aim math (always computed, so it can be checked on telemetry with auto-aim off) ----
         double cos = Math.cos(headingRad), sin = Math.sin(headingRad);
@@ -198,76 +270,85 @@ class Turret {
         targetDeg = chooseWithinLimits(aimDeg, angleDeg);
         clamped = Math.abs(wrapDeg(targetDeg - aimDeg)) > 0.5;
 
-        // ---- Output ----
-        if (!autoAim) {
-            status = fault.isEmpty() ? "MANUAL (D-pad left/right)" : "STOPPED: " + fault;
-            power = c.turretLeft ? MANUAL_POWER : c.turretRight ? -MANUAL_POWER : 0;
-            // Learn the turret speed per unit power while a D-pad is held steadily (after 0.3 s spin-up).
-            if (power == 0 || Math.abs(angleDeg) > 170) manualHold.reset();
-            else if (manualHold.seconds() > 0.3 && Math.signum(speedDegS) == Math.signum(power)) {
-                double g = Math.abs(speedDegS / power);
-                degSPerPower = learned ? degSPerPower + 0.1 * (g - degSPerPower) : g;
-                learned = true;
-            }
-            onTarget = false;
+        // ---- What speed do we want? ----
+        boolean closedLoop;   // true when we steer to an angle (then the stiction boost and the safety check apply)
+        if (!cal.fromFile) {
+            // No calibration: plain manual power only, so the turret can still be pointed for a match.
+            status = "NOT CALIBRATED: run the Turret Calibrate OpMode. Manual only";
+            power = c.turretLeft ? UNCALIBRATED_MANUAL_POWER : c.turretRight ? -UNCALIBRATED_MANUAL_POWER : 0;
+            power = applyLimits(power);
+            servo.setPower(power);
+            wantSpeedDegS = 0;
+            return;
+        } else if (!autoAim && (c.turretLeft || c.turretRight)) {
+            wantSpeedDegS = c.turretLeft ? MANUAL_SPEED_DEG_S : -MANUAL_SPEED_DEG_S;
+            holding = false;
+            closedLoop = false;
+            targetDeg = angleDeg;
+            status = "MANUAL: turning";
+        } else if (!autoAim) {
+            if (!holding) { holdDeg = angleDeg; holding = true; onTarget = false; }
+            targetDeg = holdDeg;
+            wantSpeedDegS = speedToward(holdDeg, 0);
+            closedLoop = true;
+            status = fault.isEmpty() ? "MANUAL: holding (D-pad left/right to turn)" : "STOPPED: " + fault;
+            if (!fault.isEmpty()) { wantSpeedDegS = 0; closedLoop = false; }
         } else if (!poseOk) {
+            wantSpeedDegS = 0;
+            closedLoop = false;
             status = "AUTO: no odometry, holding";
-            power = 0;
         } else {
-            double err = targetDeg - angleDeg;
-            errDeg = err;
-            // robot turns left -> turret turns right at the same rate to stay on target
-            double ff = Range.clip(-headingVelDegS / Math.max(degSPerPower, 30.0), -MAX_FF_POWER, MAX_FF_POWER);
-            // Video 2026-12-03: after the target jumped to the other side of the cable limit (error -150 deg), the
-            // feedforward kept pushing the old way (power +0.12). Far from the target, only use it when it helps.
-            if (Math.abs(err) > 20 && Math.signum(ff) != Math.signum(err)) ff = 0;
-            if (Math.abs(err) <= TOLERANCE_DEG) onTarget = true;
-            else if (Math.abs(err) > RESTART_DEG) onTarget = false;
-            double want;
-            if (onTarget) {
-                want = Math.abs(headingVelDegS) > 5 ? ff : 0;   // still: no tiny corrections; turning: follow the robot
-            } else {
-                want = kp * err - kp * KD_PER_KP * speedDegS + ff + Math.signum(err) * KS;
-            }
-            want = Range.clip(want, -MAX_POWER, MAX_POWER);
-            double step = MAX_POWER_CHANGE_PER_S * dt;
-            power = Range.clip(want, power - step, power + step);
-            status = clamped ? "AUTO: target past cable limit" :  (onTarget ? "AUTO: ON TARGET" : "AUTO: turning");
-            checkRunaway();
+            // Robot turns left -> the target moves right relative to the robot -> turret turns right at the same rate.
+            wantSpeedDegS = speedToward(targetDeg, -headingVelDegS);
+            closedLoop = true;
+            status = clamped ? "AUTO: target past cable limit" : (onTarget ? "AUTO: ON TARGET" : "AUTO: turning");
         }
-        // Cable limits, also in manual mode: slow down near them, stop at them
-        if (autoAim && power > 0 && angleDeg > MAX_ANGLE_DEG - SOFT_LIMIT_DEG)
-            power *= Range.clip((MAX_ANGLE_DEG - angleDeg) / SOFT_LIMIT_DEG, 0, 1);
-        if (autoAim && power < 0 && angleDeg < MIN_ANGLE_DEG + SOFT_LIMIT_DEG)
-            power *= Range.clip((angleDeg - MIN_ANGLE_DEG) / SOFT_LIMIT_DEG, 0, 1);
-        if (angleDeg >= MAX_ANGLE_DEG && power > 0) { power = 0; status += " | blocked: at LEFT cable limit"; }
-        if (angleDeg <= MIN_ANGLE_DEG && power < 0) { power = 0; status += " | blocked: at RIGHT cable limit"; }
+        errDeg = targetDeg - angleDeg;
+
+        // ---- Stiction help: should move, doesn't -> push a bit harder, slowly ----
+        boolean shouldMove = closedLoop && !onTarget && Math.abs(wantSpeedDegS) > 1.0;
+        if (shouldMove && Math.abs(speedDegS) < STUCK_SPEED_DEG_S) boost = Math.min(boost + BOOST_RATE_PER_S * dt, MAX_BOOST);
+        else if (!shouldMove || Math.abs(speedDegS) > 3 * STUCK_SPEED_DEG_S) boost = 0;
+
+        power = cal.powerFor(wantSpeedDegS);
+        if (Math.abs(wantSpeedDegS) >= 1.0) power += Math.signum(wantSpeedDegS) * boost;
+        power = applyLimits(Range.clip(power, -1, 1));
         servo.setPower(power);
+
+        if (closedLoop) checkRunaway(); else resetCheck();
     }
 
-    double getErrDeg()       { return errDeg; }
-    double getSpeedDegS()    { return speedDegS; }
-    double getDegSPerPower() { return degSPerPower; }
-    boolean isLearned()      { return learned; }
-    double getLoopMs()       { return loopMs; }
+    /** Speed (deg/s) that brings the turret to goalDeg: proportional to the error, capped; plus a feedforward. */
+    private double speedToward(double goalDeg, double feedforwardDegS) {
+        double err = goalDeg - angleDeg;
+        if (Math.abs(err) <= ON_TARGET_DEG) onTarget = true;
+        else if (Math.abs(err) > RESTART_DEG) onTarget = false;
+        double p = onTarget ? 0 : Range.clip(aimGain * err, -MAX_SPEED_DEG_S, MAX_SPEED_DEG_S);
+        return Range.clip(p + feedforwardDegS, -MAX_SPEED_DEG_S, MAX_SPEED_DEG_S);
+    }
+
+    /** Never drive further into a cable limit. Power is compared with neutral, because that's where it stands still. */
+    private double applyLimits(double p) {
+        double push = p - cal.neutral;
+        if (angleDeg >= MAX_ANGLE_DEG && push > 0) { status += " | at LEFT cable limit"; return cal.neutral; }
+        if (angleDeg <= MIN_ANGLE_DEG && push < 0) { status += " | at RIGHT cable limit"; return cal.neutral; }
+        return p;
+    }
 
     /**
-     * Every CHECK_TIME_S: if the average power was clearly pushing one way, the encoder must have moved
-     * at least CHECK_MIN_MOVE_DEG the same way. If not, stop and switch auto-aim off.
+     * Every CHECK_TIME_S: if we clearly asked for speed one way, the encoder must have moved at least
+     * CHECK_MIN_MOVE_DEG that way. If not, stop everything (wrong sign, encoder unplugged, turret jammed).
      */
     private void checkRunaway() {
-        checkPowerSum += power;
+        checkSpeedSum += wantSpeedDegS;
         checkSamples++;
         if (checkTimer.seconds() < CHECK_TIME_S) return;
-        double avgPower = checkPowerSum / checkSamples;
+        double avgWant = checkSpeedSum / checkSamples;
         double moved = angleDeg - checkStartAngle;
-        if (Math.abs(avgPower) >= CHECK_MIN_POWER) {
-            if (Math.abs(moved) < CHECK_MIN_MOVE_DEG) {
-                fault = "encoder PE not counting (or turret stuck)";
-            } else if (Math.signum(moved) != Math.signum(avgPower)) {
-                fault = "turning the wrong way: flip ENCODER_SIGN";
-            }
-            if (!fault.isEmpty()) { autoAim = false; power = 0; }
+        if (Math.abs(avgWant) >= CHECK_MIN_SPEED_DEG_S) {
+            if (Math.abs(moved) < CHECK_MIN_MOVE_DEG) fault = "encoder PE not counting, or turret stuck";
+            else if (Math.signum(moved) != Math.signum(avgWant)) fault = "turning the wrong way: run Turret Calibrate step 1";
+            if (!fault.isEmpty()) { autoAim = false; holding = true; servo.setPower(cal.neutral); power = cal.neutral; }
         }
         resetCheck();
     }
@@ -275,7 +356,7 @@ class Turret {
     private void resetCheck() {
         checkTimer.reset();
         checkStartAngle = angleDeg;
-        checkPowerSum = 0;
+        checkSpeedSum = 0;
         checkSamples = 0;
     }
 
@@ -299,17 +380,23 @@ class Turret {
         return deg;
     }
 
-    void stop() { servo.setPower(0); }
+    void stop() { servo.setPower(cal.neutral); }
 
-    boolean isAutoAim()    { return autoAim; }
-    boolean isTargetFar()  { return targetFar; }
-    double getAngleDeg()   { return angleDeg; }
-    int getRawCounts()     { return rawCounts; }
-    double getAimDeg()     { return aimDeg; }
-    double getTargetDeg()  { return targetDeg; }
-    double getTrimDeg()    { return trimDeg; }
-    double getPower()      { return power; }
-    double getKp()         { return kp; }
-    double getDistanceIn() { return distanceIn; }
-    String getStatus()     { return status; }
+    boolean isAutoAim()      { return autoAim; }
+    boolean isTargetFar()    { return targetFar; }
+    double getAngleDeg()     { return angleDeg; }
+    int getRawCounts()       { return rawCounts; }
+    double getAimDeg()       { return aimDeg; }
+    double getTargetDeg()    { return targetDeg; }
+    double getTrimDeg()      { return trimDeg; }
+    double getPower()        { return power; }
+    double getErrDeg()       { return errDeg; }
+    double getSpeedDegS()    { return speedDegS; }
+    double getWantSpeedDegS(){ return wantSpeedDegS; }
+    double getAimGain()      { return aimGain; }
+    double getBoost()        { return boost; }
+    double getLoopMs()       { return loopMs; }
+    double getDistanceIn()   { return distanceIn; }
+    String getStatus()       { return status; }
+    String getCalibration()  { return cal.describe(); }
 }
