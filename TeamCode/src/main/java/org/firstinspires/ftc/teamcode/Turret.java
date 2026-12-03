@@ -98,8 +98,11 @@ class Turret {
     static final double KP_START = 0.006;    // power per degree of error
     static final double KD_PER_KP = 0.04;    // KD = KP * this (damping, on the measured turret speed)
     static final double KS = 0.03;           // small push to get past the servo's deadband
-    static final double KF_TURN = 0.0;       // power per (deg/s) of robot turning; start at 0, then try ~0.002
-    static final double TOLERANCE_DEG = 2.0; // inside this: on target, power 0 (stops the shaking)
+    static final double TOLERANCE_DEG = 2.0; // once inside this: on target, stop pushing (stops the shaking)
+    static final double RESTART_DEG = 4.0;   // ...and only start correcting again past this (hysteresis)
+    // Robot-turn feedforward: the turret counter-turns at the robot's turn rate. Needs the turret's speed per unit
+    // power, which the code measures itself while D-pad left/right is held in MANUAL (start value = a guess).
+    static final double START_DEG_S_PER_POWER = 300.0;
     static final double MAX_POWER = 0.6;     // auto-aim power limit
     static final double MAX_POWER_CHANGE_PER_S = 4.0;   // power ramp: 0 -> 0.6 in 0.15 s, no sudden flips
     static final double SPEED_FILTER = 0.3;  // 0..1, smoothing of the measured turret speed
@@ -128,6 +131,10 @@ class Turret {
     private double kp = KP_START;
     private boolean lastKpUp = false, lastKpDown = false;
     private double lastAngle = 0, speedDegS = 0;
+    private double degSPerPower = START_DEG_S_PER_POWER;
+    private boolean learned = false, onTarget = false;
+    private double errDeg = 0, loopMs = 0;
+    private final ElapsedTime manualHold = new ElapsedTime();
     private boolean haveLastErr = false;
 
     // For telemetry
@@ -153,6 +160,7 @@ class Turret {
      */
     void update(Control c, Field.Alliance alliance, double xIn, double yIn, double headingRad,
                 double headingVelDegS, boolean poseOk) {
+        loopMs = timer.milliseconds();
         double dt = Range.clip(timer.seconds(), 1e-3, 0.1);
         timer.reset();
 
@@ -190,22 +198,34 @@ class Turret {
         if (!autoAim) {
             status = fault.isEmpty() ? "MANUAL (D-pad left/right)" : "STOPPED: " + fault;
             power = c.turretLeft ? MANUAL_POWER : c.turretRight ? -MANUAL_POWER : 0;
+            // Learn the turret speed per unit power while a D-pad is held steadily (after 0.3 s spin-up).
+            if (power == 0 || Math.abs(angleDeg) > 170) manualHold.reset();
+            else if (manualHold.seconds() > 0.3 && Math.signum(speedDegS) == Math.signum(power)) {
+                double g = Math.abs(speedDegS / power);
+                degSPerPower = learned ? degSPerPower + 0.1 * (g - degSPerPower) : g;
+                learned = true;
+            }
+            onTarget = false;
         } else if (!poseOk) {
             status = "AUTO: no odometry, holding";
             power = 0;
         } else {
             double err = targetDeg - angleDeg;
-            double ff = -KF_TURN * headingVelDegS;   // robot turns left -> turret turns right to stay on target
+            errDeg = err;
+            // robot turns left -> turret turns right at the same rate to stay on target
+            double ff = -headingVelDegS / Math.max(degSPerPower, 30.0);
+            if (Math.abs(err) <= TOLERANCE_DEG) onTarget = true;
+            else if (Math.abs(err) > RESTART_DEG) onTarget = false;
             double want;
-            if (Math.abs(err) <= TOLERANCE_DEG) {
-                want = ff;                            // close enough: don't chase the last degree
+            if (onTarget) {
+                want = Math.abs(headingVelDegS) > 5 ? ff : 0;   // still: no tiny corrections; turning: follow the robot
             } else {
                 want = kp * err - kp * KD_PER_KP * speedDegS + ff + Math.signum(err) * KS;
             }
             want = Range.clip(want, -MAX_POWER, MAX_POWER);
             double step = MAX_POWER_CHANGE_PER_S * dt;
             power = Range.clip(want, power - step, power + step);
-            status = clamped ? "AUTO: target past cable limit" : (Math.abs(err) <= TOLERANCE_DEG ? "AUTO: ON TARGET" : "AUTO: turning");
+            status = clamped ? "AUTO: target past cable limit" :  (onTarget ? "AUTO: ON TARGET" : "AUTO: turning");
             checkRunaway();
         }
         // Cable limits, also in manual mode
@@ -213,6 +233,12 @@ class Turret {
         if (angleDeg <= MIN_ANGLE_DEG && power < 0) { power = 0; status += " | blocked: at RIGHT cable limit"; }
         servo.setPower(power);
     }
+
+    double getErrDeg()       { return errDeg; }
+    double getSpeedDegS()    { return speedDegS; }
+    double getDegSPerPower() { return degSPerPower; }
+    boolean isLearned()      { return learned; }
+    double getLoopMs()       { return loopMs; }
 
     /**
      * Every CHECK_TIME_S: if the average power was clearly pushing one way, the encoder must have moved

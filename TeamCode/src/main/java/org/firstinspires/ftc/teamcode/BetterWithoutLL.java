@@ -523,6 +523,9 @@ class Telemetry {
         telemetry.addData("Turret encoder PE (raw counts)", turret.getRawCounts());
         telemetry.addData("Aim (deg) / trim (deg) / power", "%.1f / %.1f / %.2f", turret.getAimDeg(), turret.getTrimDeg(), turret.getPower());
         telemetry.addData("Turret KP (G2 L1 + D-pad right/left)", "%.4f", turret.getKp());
+        telemetry.addData("Turret error / speed (deg, deg/s)", "%.1f / %.0f", turret.getErrDeg(), turret.getSpeedDegS());
+        telemetry.addData("Turret deg/s per power", "%.0f%s", turret.getDegSPerPower(), turret.isLearned() ? " (measured)" : " (guess: hold D-pad left 1 s in MANUAL)");
+        telemetry.addData("Robot turn rate (deg/s) / loop (ms)", "%.0f / %.0f", drive.getHeadingVelocityDegS(), turret.getLoopMs());
         telemetry.addLine("2. Y = auto-aim on/off, D-pad up/down = far/audience cell");
         telemetry.addLine("2. Right stick = trim (press = reset), Back = reset pose (on start spot)");
         telemetry.addLine("1+2. D-pad left/right = turn turret (manual mode only)");
