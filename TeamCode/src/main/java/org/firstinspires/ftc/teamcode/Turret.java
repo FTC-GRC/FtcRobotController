@@ -102,12 +102,21 @@ class Turret {
     static final double MANUAL_POWER = 0.7;
     static final double TRIM_RATE_DEG_S = 20.0;   // stick fully over = 20 deg/s of trim
     static final double MAX_TRIM_DEG = 15.0;
+    // Safety: in auto-aim, if the turret is pushed for CHECK_TIME_S and the encoder doesn't follow
+    // (no movement, or movement the wrong way), auto-aim switches itself off.
+    static final double CHECK_TIME_S = 0.4;
+    static final double CHECK_MIN_POWER = 0.15;   // only judge while it's really pushing
+    static final double CHECK_MIN_MOVE_DEG = 1.0;
 
     private final CRServo servo;
     private final DcMotor encoder;
     private final ElapsedTime timer = new ElapsedTime();
 
-    private boolean autoAim = true;
+    private boolean autoAim = false;   // starts in MANUAL: driver 2 presses Y to turn auto-aim on
+    private String fault = "";
+    private final ElapsedTime checkTimer = new ElapsedTime();
+    private double checkStartAngle = 0, checkPowerSum = 0;
+    private int checkSamples = 0;
     private boolean lastToggle = false, lastFar = false, lastAudience = false;
     private boolean targetFar;
     private double trimDeg = 0;
@@ -141,7 +150,7 @@ class Turret {
         timer.reset();
 
         // ---- Buttons ----
-        if (c.autoAimToggle && !lastToggle) { autoAim = !autoAim; haveLastErr = false; }
+        if (c.autoAimToggle && !lastToggle) { autoAim = !autoAim; haveLastErr = false; fault = ""; resetCheck(); }
         if (c.cellFar && !lastFar)           targetFar = true;
         if (c.cellAudience && !lastAudience) targetFar = false;
         lastToggle = c.autoAimToggle; lastFar = c.cellFar; lastAudience = c.cellAudience;
@@ -163,7 +172,7 @@ class Turret {
 
         // ---- Output ----
         if (!autoAim) {
-            status = "MANUAL (D-pad left/right)";
+            status = fault.isEmpty() ? "MANUAL (D-pad left/right)" : "STOPPED: " + fault;
             power = c.turretLeft ? MANUAL_POWER : c.turretRight ? -MANUAL_POWER : 0;
             haveLastErr = false;
         } else if (!poseOk) {
@@ -180,11 +189,40 @@ class Turret {
             if (Math.abs(err) > TOLERANCE_DEG) power += Math.signum(err) * KS;
             power = Range.clip(power, -MAX_POWER, MAX_POWER);
             status = clamped ? "AUTO: target past cable limit" : (Math.abs(err) <= TOLERANCE_DEG ? "AUTO: ON TARGET" : "AUTO: turning");
+            checkRunaway();
         }
         // Cable limits, also in manual mode
         if (angleDeg >= MAX_ANGLE_DEG && power > 0) power = 0;
         if (angleDeg <= MIN_ANGLE_DEG && power < 0) power = 0;
         servo.setPower(power);
+    }
+
+    /**
+     * Every CHECK_TIME_S: if the average power was clearly pushing one way, the encoder must have moved
+     * at least CHECK_MIN_MOVE_DEG the same way. If not, stop and switch auto-aim off.
+     */
+    private void checkRunaway() {
+        checkPowerSum += power;
+        checkSamples++;
+        if (checkTimer.seconds() < CHECK_TIME_S) return;
+        double avgPower = checkPowerSum / checkSamples;
+        double moved = angleDeg - checkStartAngle;
+        if (Math.abs(avgPower) >= CHECK_MIN_POWER) {
+            if (Math.abs(moved) < CHECK_MIN_MOVE_DEG) {
+                fault = "encoder PE not counting (or turret stuck)";
+            } else if (Math.signum(moved) != Math.signum(avgPower)) {
+                fault = "turning the wrong way: flip ENCODER_SIGN";
+            }
+            if (!fault.isEmpty()) { autoAim = false; power = 0; }
+        }
+        resetCheck();
+    }
+
+    private void resetCheck() {
+        checkTimer.reset();
+        checkStartAngle = angleDeg;
+        checkPowerSum = 0;
+        checkSamples = 0;
     }
 
     /** Of all the ways to reach aimDeg (aim, aim +/- 360, ...), the one inside the cable limits closest to now. */

@@ -70,6 +70,9 @@ Robot size: about 45 x 45 cm (17.7 in). The robot will have odometry pods.
   touching the FLOWER at (0, 48) (blue: rotated). Teleop INIT always assumes the start spot; there is no auto -> teleop
   pose handoff yet.
 - Turret angle 0 = shooter forward at power-on (the encoder counts from there), limits +/-180 deg.
+- Turret starts in MANUAL; G2 Y turns auto-aim on. Safety: if it pushes for 0.4 s and the encoder does not follow
+  (no movement or wrong way), auto-aim switches off and the Turret line says why (added after the turret spun
+  nonstop on the first test, 2026-12-03).
 - Gamepad 2: Y auto-aim on/off, D-pad up/down far/audience cell, right stick trim, Back = reset pose on the start spot,
   hold L1 + D-pad up/down = shooter gain tuning.
 
