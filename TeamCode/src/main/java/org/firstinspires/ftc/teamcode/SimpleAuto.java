@@ -110,7 +110,7 @@ public class SimpleAuto extends LinearOpMode {
         odo.setOffsets(0.0, 32.0, DistanceUnit.MM);
         odo.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         odo.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.FORWARD,
-                GoBildaPinpointDriver.EncoderDirection.FORWARD);
+                GoBildaPinpointDriver.EncoderDirection.REVERSED);   // strafe pod reversed 2026-12-03, same as teleop
         odo.resetPosAndIMU();   // keep the robot still for a moment after INIT
 
         while (opModeInInit()) {

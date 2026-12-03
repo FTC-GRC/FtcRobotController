@@ -28,7 +28,7 @@ over clever ones.
 | Name | Device | Notes |
 |---|---|---|
 | `LF` `RF` `LR` `RR` | drive motors (mecanum) | left FORWARD, right REVERSE, BRAKE, RUN_USING_ENCODER |
-| `DE` | goBILDA Pinpoint | offsets (0, 32) mm (from CAD, see below), goBILDA 4-bar pods, both encoders FORWARD (not yet checked) |
+| `DE` | goBILDA Pinpoint | offsets (0, 32) mm (from CAD, see below), goBILDA 4-bar pods, forward pod FORWARD, strafe pod REVERSED (checked on the robot 2026-12-03) |
 | `IN` | intake motor | REVERSE (teleop, flipped back 2026-12-03) |
 | `RT` | transfer motor | REVERSE |
 | `PS` | shooter motor (DcMotorEx) | REVERSE, own PIDF loop (kF 0.00051, kP 0.0005), **3300 RPM**, 28 CPR |

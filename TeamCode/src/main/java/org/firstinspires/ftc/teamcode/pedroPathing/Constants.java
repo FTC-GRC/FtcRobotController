@@ -45,7 +45,7 @@ public class Constants {
             .strafePodX(32)
             .encoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD)
             .forwardEncoderDirection(GoBildaPinpointDriver.EncoderDirection.FORWARD)
-            .strafeEncoderDirection(GoBildaPinpointDriver.EncoderDirection.FORWARD);
+            .strafeEncoderDirection(GoBildaPinpointDriver.EncoderDirection.REVERSED);   // 2026-12-03, same as teleop
 
     public static PathConstraints pathConstraints = new PathConstraints(0.99, 100, 1, 1);
 

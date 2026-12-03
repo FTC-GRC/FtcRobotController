@@ -208,7 +208,7 @@ class Drive {
         odo.setOffsets(0.0, 32.0, DistanceUnit.MM);
         odo.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         odo.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.FORWARD,
-                GoBildaPinpointDriver.EncoderDirection.FORWARD);
+                GoBildaPinpointDriver.EncoderDirection.REVERSED);   // strafe pod reversed 2026-12-03: pushing left read Y down
         odo.resetPosAndIMU();   // robot must be still for a moment after INIT
     }
 
