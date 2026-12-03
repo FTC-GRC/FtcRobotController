@@ -518,6 +518,8 @@ class Telemetry {
     void update(Drive drive, PollenShooter pollenShooter, Intake intake, Turret turret, Field.Alliance alliance) {
         telemetry.addData("Alliance", alliance);
         telemetry.addData("Turret", turret.getStatus());
+        telemetry.addData("ROBOT HEADING (must change when the robot turns)", "%.1f deg, turning %.0f deg/s",
+                Math.toDegrees(drive.getHeadingRad()), drive.getHeadingVelocityDegS());
         telemetry.addData("Aiming at", (turret.isTargetFar() ? "FAR" : "AUDIENCE") + " cell, %.0f in away", turret.getDistanceIn());
         telemetry.addData("Turret angle / target (deg)", "%.1f / %.1f", turret.getAngleDeg(), turret.getTargetDeg());
         telemetry.addData("Turret encoder PE (raw counts)", turret.getRawCounts());

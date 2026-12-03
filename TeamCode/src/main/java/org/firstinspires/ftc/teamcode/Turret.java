@@ -111,8 +111,8 @@ class Turret {
     static final double MAX_TRIM_DEG = 15.0;
     // Safety: in auto-aim, if the turret is pushed for CHECK_TIME_S and the encoder doesn't follow
     // (no movement, or movement the wrong way), auto-aim switches itself off.
-    static final double CHECK_TIME_S = 0.4;
-    static final double CHECK_MIN_POWER = 0.15;   // only judge while it's really pushing
+    static final double CHECK_TIME_S = 0.6;
+    static final double CHECK_MIN_POWER = 0.25;   // only judge while it is really pushing (low power may not move the servo)
     static final double CHECK_MIN_MOVE_DEG = 1.0;
 
     private final CRServo servo;
