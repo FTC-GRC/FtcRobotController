@@ -96,15 +96,18 @@ class Turret {
     // 2026-12-03: KP 0.015 / KS 0.05 / tolerance 1 deg made the turret shake hard on the robot.
     // KP can be changed live: gamepad 2 hold L1 + D-pad right (x1.25) / left (x0.8). Write the good value here.
     static final double KP_START = 0.006;    // power per degree of error
-    static final double KD_PER_KP = 0.04;    // KD = KP * this (damping, on the measured turret speed)
+    // Video 2 (2026-12-03): standing still it swung +/-25 deg at ~200 deg/s -> much more braking needed.
+    static final double KD_PER_KP = 0.25;    // KD = KP * this (braking, on the measured turret speed)
     static final double KS = 0.03;           // small push to get past the servo's deadband
     static final double TOLERANCE_DEG = 2.0; // once inside this: on target, stop pushing (stops the shaking)
     static final double RESTART_DEG = 4.0;   // ...and only start correcting again past this (hysteresis)
     // Robot-turn feedforward: the turret counter-turns at the robot's turn rate. Needs the turret's speed per unit
     // power, which the code measures itself while D-pad left/right is held in MANUAL (start value = a guess).
-    // Robot video 2026-12-03: power 0.42-0.46 gave only 26-34 deg/s -> about 60 deg/s per unit power.
-    static final double START_DEG_S_PER_POWER = 60.0;
-    static final double MAX_POWER = 1.0;     // auto-aim power limit (the turret is slow: ~60 deg/s per unit power)
+    // Video 1: ~60 deg/s per power, video 2: ~400. Not linear; the "Turret Test" OpMode measures the real curve.
+    static final double START_DEG_S_PER_POWER = 250.0;
+    static final double MAX_POWER = 0.6;     // auto-aim power limit (video 2: power 0.85 already gave ~345 deg/s)
+    static final double MAX_FF_POWER = 0.4;  // cap on the robot-turn feedforward
+    static final double SOFT_LIMIT_DEG = 40; // slow down over the last 40 deg before a cable limit (it overshot to 195)
     static final double MAX_POWER_CHANGE_PER_S = 4.0;   // power ramp: 0 -> 0.6 in 0.15 s, no sudden flips
     static final double SPEED_FILTER = 0.3;  // 0..1, smoothing of the measured turret speed
     static final double MANUAL_POWER = 0.7;
@@ -214,7 +217,7 @@ class Turret {
             double err = targetDeg - angleDeg;
             errDeg = err;
             // robot turns left -> turret turns right at the same rate to stay on target
-            double ff = -headingVelDegS / Math.max(degSPerPower, 30.0);
+            double ff = Range.clip(-headingVelDegS / Math.max(degSPerPower, 30.0), -MAX_FF_POWER, MAX_FF_POWER);
             // Video 2026-12-03: after the target jumped to the other side of the cable limit (error -150 deg), the
             // feedforward kept pushing the old way (power +0.12). Far from the target, only use it when it helps.
             if (Math.abs(err) > 20 && Math.signum(ff) != Math.signum(err)) ff = 0;
@@ -232,7 +235,11 @@ class Turret {
             status = clamped ? "AUTO: target past cable limit" :  (onTarget ? "AUTO: ON TARGET" : "AUTO: turning");
             checkRunaway();
         }
-        // Cable limits, also in manual mode
+        // Cable limits, also in manual mode: slow down near them, stop at them
+        if (autoAim && power > 0 && angleDeg > MAX_ANGLE_DEG - SOFT_LIMIT_DEG)
+            power *= Range.clip((MAX_ANGLE_DEG - angleDeg) / SOFT_LIMIT_DEG, 0, 1);
+        if (autoAim && power < 0 && angleDeg < MIN_ANGLE_DEG + SOFT_LIMIT_DEG)
+            power *= Range.clip((angleDeg - MIN_ANGLE_DEG) / SOFT_LIMIT_DEG, 0, 1);
         if (angleDeg >= MAX_ANGLE_DEG && power > 0) { power = 0; status += " | blocked: at LEFT cable limit"; }
         if (angleDeg <= MIN_ANGLE_DEG && power < 0) { power = 0; status += " | blocked: at RIGHT cable limit"; }
         servo.setPower(power);
