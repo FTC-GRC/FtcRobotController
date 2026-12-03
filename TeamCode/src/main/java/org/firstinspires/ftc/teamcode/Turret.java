@@ -93,12 +93,16 @@ class Turret {
     static final double ENCODER_SIGN = -1.0;   // robot test 2026-12-03: turning LEFT made the raw count go DOWN
 
     // ---------------- Control (tune on the robot) ----------------
-    static final double KP = 0.015;          // power per degree of error
-    static final double KD = 0.0008;         // power per (degree/second) of error change
-    static final double KS = 0.05;           // small push to get past the servo's deadband
+    // 2026-12-03: KP 0.015 / KS 0.05 / tolerance 1 deg made the turret shake hard on the robot.
+    // KP can be changed live: gamepad 2 hold L1 + D-pad right (x1.25) / left (x0.8). Write the good value here.
+    static final double KP_START = 0.006;    // power per degree of error
+    static final double KD_PER_KP = 0.04;    // KD = KP * this (damping, on the measured turret speed)
+    static final double KS = 0.03;           // small push to get past the servo's deadband
     static final double KF_TURN = 0.0;       // power per (deg/s) of robot turning; start at 0, then try ~0.002
-    static final double TOLERANCE_DEG = 1.0; // inside this the turret counts as "on target"
-    static final double MAX_POWER = 1.0;
+    static final double TOLERANCE_DEG = 2.0; // inside this: on target, power 0 (stops the shaking)
+    static final double MAX_POWER = 0.6;     // auto-aim power limit
+    static final double MAX_POWER_CHANGE_PER_S = 4.0;   // power ramp: 0 -> 0.6 in 0.15 s, no sudden flips
+    static final double SPEED_FILTER = 0.3;  // 0..1, smoothing of the measured turret speed
     static final double MANUAL_POWER = 0.7;
     static final double TRIM_RATE_DEG_S = 20.0;   // stick fully over = 20 deg/s of trim
     static final double MAX_TRIM_DEG = 15.0;
@@ -121,7 +125,9 @@ class Turret {
     private boolean lastToggle = false, lastFar = false, lastAudience = false;
     private boolean targetFar;
     private double trimDeg = 0;
-    private double lastErr = 0;
+    private double kp = KP_START;
+    private boolean lastKpUp = false, lastKpDown = false;
+    private double lastAngle = 0, speedDegS = 0;
     private boolean haveLastErr = false;
 
     // For telemetry
@@ -158,8 +164,16 @@ class Turret {
         trimDeg = Range.clip(trimDeg - c.trim * TRIM_RATE_DEG_S * dt, -MAX_TRIM_DEG, MAX_TRIM_DEG);   // stick right = aim right
         if (c.trimReset) trimDeg = 0;
 
+        if (c.kpUp && !lastKpUp)     kp = Math.min(kp * 1.25, 0.05);
+        if (c.kpDown && !lastKpDown) kp = Math.max(kp * 0.8, 0.001);
+        lastKpUp = c.kpUp; lastKpDown = c.kpDown;
+
         rawCounts = encoder.getCurrentPosition();
         angleDeg = START_ANGLE_DEG + ENCODER_SIGN * rawCounts / COUNTS_PER_TURRET_DEG;
+        double rawSpeed = haveLastErr ? (angleDeg - lastAngle) / dt : 0;
+        speedDegS += SPEED_FILTER * (rawSpeed - speedDegS);
+        lastAngle = angleDeg;
+        haveLastErr = true;
 
         // ---- Aim math (always computed, so it can be checked on telemetry with auto-aim off) ----
         double cos = Math.cos(headingRad), sin = Math.sin(headingRad);
@@ -176,20 +190,21 @@ class Turret {
         if (!autoAim) {
             status = fault.isEmpty() ? "MANUAL (D-pad left/right)" : "STOPPED: " + fault;
             power = c.turretLeft ? MANUAL_POWER : c.turretRight ? -MANUAL_POWER : 0;
-            haveLastErr = false;
         } else if (!poseOk) {
             status = "AUTO: no odometry, holding";
             power = 0;
-            haveLastErr = false;
         } else {
             double err = targetDeg - angleDeg;
-            double dErr = haveLastErr ? (err - lastErr) / dt : 0;
-            lastErr = err;
-            haveLastErr = true;
             double ff = -KF_TURN * headingVelDegS;   // robot turns left -> turret turns right to stay on target
-            power = KP * err + KD * dErr + ff;
-            if (Math.abs(err) > TOLERANCE_DEG) power += Math.signum(err) * KS;
-            power = Range.clip(power, -MAX_POWER, MAX_POWER);
+            double want;
+            if (Math.abs(err) <= TOLERANCE_DEG) {
+                want = ff;                            // close enough: don't chase the last degree
+            } else {
+                want = kp * err - kp * KD_PER_KP * speedDegS + ff + Math.signum(err) * KS;
+            }
+            want = Range.clip(want, -MAX_POWER, MAX_POWER);
+            double step = MAX_POWER_CHANGE_PER_S * dt;
+            power = Range.clip(want, power - step, power + step);
             status = clamped ? "AUTO: target past cable limit" : (Math.abs(err) <= TOLERANCE_DEG ? "AUTO: ON TARGET" : "AUTO: turning");
             checkRunaway();
         }
@@ -257,6 +272,7 @@ class Turret {
     double getTargetDeg()  { return targetDeg; }
     double getTrimDeg()    { return trimDeg; }
     double getPower()      { return power; }
+    double getKp()         { return kp; }
     double getDistanceIn() { return distanceIn; }
     String getStatus()     { return status; }
 }

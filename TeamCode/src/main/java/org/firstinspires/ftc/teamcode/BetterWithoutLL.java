@@ -118,6 +118,8 @@ class Control {
     boolean tuneNext;        // gamepad2 right bumper: select next gain
     boolean tuneUp;          // gamepad2 L1 held + D-pad up
     boolean tuneDown;        // gamepad2 L1 held + D-pad down
+    boolean kpUp;            // gamepad2 L1 held + D-pad right: turret auto-aim KP x1.25
+    boolean kpDown;          // gamepad2 L1 held + D-pad left:  turret auto-aim KP x0.8
     boolean holderToggle;    // L1
     boolean driveToTarget;   // Y (hold), only if Drive.ENABLE_DRIVE_TO_TARGET
     boolean driveModeToggle; // Share / Back: field-relative <-> robot-relative
@@ -133,8 +135,8 @@ class Control {
         intakeToggle    = g.b;
         pollenToggle    = g.x;
         transferToggle  = g.right_bumper;
-        turretLeft      = g.dpad_left  || g2.dpad_left;
-        turretRight     = g.dpad_right || g2.dpad_right;
+        turretLeft      = g.dpad_left  || (g2.dpad_left  && !g2.left_bumper);
+        turretRight     = g.dpad_right || (g2.dpad_right && !g2.left_bumper);
         autoAimToggle   = g2.y;
         cellFar         = g2.dpad_up   && !g2.left_bumper;
         cellAudience    = g2.dpad_down && !g2.left_bumper;
@@ -144,6 +146,8 @@ class Control {
         tuneNext        = g2.right_bumper;
         tuneUp          = g2.dpad_up   && g2.left_bumper;
         tuneDown        = g2.dpad_down && g2.left_bumper;
+        kpUp            = g2.dpad_right && g2.left_bumper;
+        kpDown          = g2.dpad_left  && g2.left_bumper;
         holderToggle    = g.left_bumper;
         driveToTarget   = g.y;
         driveModeToggle = g.back;
@@ -518,6 +522,7 @@ class Telemetry {
         telemetry.addData("Turret angle / target (deg)", "%.1f / %.1f", turret.getAngleDeg(), turret.getTargetDeg());
         telemetry.addData("Turret encoder PE (raw counts)", turret.getRawCounts());
         telemetry.addData("Aim (deg) / trim (deg) / power", "%.1f / %.1f / %.2f", turret.getAimDeg(), turret.getTrimDeg(), turret.getPower());
+        telemetry.addData("Turret KP (G2 L1 + D-pad right/left)", "%.4f", turret.getKp());
         telemetry.addLine("2. Y = auto-aim on/off, D-pad up/down = far/audience cell");
         telemetry.addLine("2. Right stick = trim (press = reset), Back = reset pose (on start spot)");
         telemetry.addLine("1+2. D-pad left/right = turn turret (manual mode only)");
