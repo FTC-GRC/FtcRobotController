@@ -102,8 +102,9 @@ class Turret {
     static final double RESTART_DEG = 4.0;   // ...and only start correcting again past this (hysteresis)
     // Robot-turn feedforward: the turret counter-turns at the robot's turn rate. Needs the turret's speed per unit
     // power, which the code measures itself while D-pad left/right is held in MANUAL (start value = a guess).
-    static final double START_DEG_S_PER_POWER = 300.0;
-    static final double MAX_POWER = 0.6;     // auto-aim power limit
+    // Robot video 2026-12-03: power 0.42-0.46 gave only 26-34 deg/s -> about 60 deg/s per unit power.
+    static final double START_DEG_S_PER_POWER = 60.0;
+    static final double MAX_POWER = 1.0;     // auto-aim power limit (the turret is slow: ~60 deg/s per unit power)
     static final double MAX_POWER_CHANGE_PER_S = 4.0;   // power ramp: 0 -> 0.6 in 0.15 s, no sudden flips
     static final double SPEED_FILTER = 0.3;  // 0..1, smoothing of the measured turret speed
     static final double MANUAL_POWER = 0.7;
@@ -214,6 +215,9 @@ class Turret {
             errDeg = err;
             // robot turns left -> turret turns right at the same rate to stay on target
             double ff = -headingVelDegS / Math.max(degSPerPower, 30.0);
+            // Video 2026-12-03: after the target jumped to the other side of the cable limit (error -150 deg), the
+            // feedforward kept pushing the old way (power +0.12). Far from the target, only use it when it helps.
+            if (Math.abs(err) > 20 && Math.signum(ff) != Math.signum(err)) ff = 0;
             if (Math.abs(err) <= TOLERANCE_DEG) onTarget = true;
             else if (Math.abs(err) > RESTART_DEG) onTarget = false;
             double want;
