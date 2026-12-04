@@ -71,6 +71,7 @@ class Control {
     boolean tuneDown;        // gamepad2 D-pad down
     boolean holderToggle;    // L1: pollen stopper (PH) open / closed
     boolean intakeStop;      // G1 D-pad down: intake AND transfer off
+    boolean autoTransferToggle; // G1 D-pad up: auto transfer (from intake current) on / off
     boolean driveToTarget;   // Y (hold), only if Drive.ENABLE_DRIVE_TO_TARGET
     boolean driveModeToggle; // Share / Back: field-relative <-> robot-relative
     boolean reverseIntake;   // G2 A (not used yet)
@@ -92,6 +93,7 @@ class Control {
         tuneDown        = g2.dpad_down;
         holderToggle    = g.left_bumper;
         intakeStop      = g.dpad_down;
+        autoTransferToggle = g.dpad_up;
         driveToTarget   = g.y;
         driveModeToggle = g.back;
         reverseIntake   = g2.a;
@@ -257,7 +259,9 @@ class Intake {
     private boolean intakeOn = false;
     private boolean transferOn = false;      // manual toggle (R1)
     private boolean autoActive = false;      // automatic, from intake current
-    private boolean armed = true;            // true once the current has dropped below the threshold
+    private boolean autoEnabled = true;      // D-pad up toggles the auto transfer feature
+    private boolean lastAutoButton = false;
+    private boolean armed = true;           // true once the current has dropped below the threshold
     private double currentAmps = 0;
     private final ElapsedTime autoTimer = new ElapsedTime();
 
@@ -294,8 +298,15 @@ class Intake {
         // can't start the transfer again right after the timer ends.
         if (currentAmps <= AUTO_TRANSFER_AMPS) armed = true;
 
-        // Start: intake running, current above the threshold, and armed
-        if (intakeOn && armed && currentAmps > AUTO_TRANSFER_AMPS) {
+        // D-pad up: auto transfer feature on / off
+        if (c.autoTransferToggle && !lastAutoButton) {
+            autoEnabled = !autoEnabled;
+            if (!autoEnabled) autoActive = false;
+        }
+        lastAutoButton = c.autoTransferToggle;
+
+        // Start: feature on, intake running, current above the threshold, and armed
+        if (autoEnabled && intakeOn && armed && currentAmps > AUTO_TRANSFER_AMPS) {
             autoActive = true;
             armed = false;
             autoTimer.reset();
@@ -311,6 +322,7 @@ class Intake {
 
     double getCurrentAmps() { return currentAmps; }
     boolean isAutoTransfer() { return autoActive; }
+    boolean isAutoEnabled() { return autoEnabled; }
     boolean isIntakeOn() { return intakeOn; }
     boolean isTransferRunning() { return transferOn || autoActive; }
 }
@@ -471,6 +483,8 @@ class Telemetry {
         telemetry.addLine("1. R1 = transfer");
         telemetry.addLine("1. L1 = pollen stopper (open / closed)");
         telemetry.addLine("1. D-pad down = intake + transfer OFF");
+        telemetry.addLine("1. D-pad up = auto transfer on / off");
+        telemetry.addData("Auto transfer", intake.isAutoEnabled() ? "ENABLED" : "DISABLED");
         telemetry.addLine("2. R1 = select, D-pad up/down = change selected");
         telemetry.addData("Pinpoint status", drive.getStatus());
         telemetry.addData("Raw heading (deg)", "%.1f", drive.getRawHeadingDegrees());

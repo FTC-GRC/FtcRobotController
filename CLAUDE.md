@@ -67,7 +67,7 @@ Robot size: about 45 x 45 cm (17.7 in). The robot will have odometry pods.
 - BWLL is back to the team's pre-turret version (commit a7e7e34 "Servo"): D-pad left/right on G1 or G2 turns the PR
   servo at full power while held. Its Pinpoint setup is the old one (offsets -84, -168, both pods FORWARD); teleop only
   uses the heading. SimpleAuto and Pedro Constants keep the CAD offsets (0, 32) and the reversed strafe pod.
-- Added 2026-12-04: G1 L1 = pollen stopper `PH` open/closed (already existed), G1 D-pad down = intake + transfer off
+- Added 2026-12-04: G1 L1 = pollen stopper `PH` open/closed (already existed), G1 D-pad down = intake + transfer off, G1 D-pad up = auto transfer (from intake current) on/off,
   (manual and auto transfer). Intake `IN` stays REVERSE, the direction it ran on the robot on 2026-12-03.
 
 ## Field geometry used for the auto (BIOBUZZ, from manual figures, +/- 1 in)
