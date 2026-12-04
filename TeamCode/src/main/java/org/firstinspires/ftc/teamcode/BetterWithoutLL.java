@@ -444,7 +444,7 @@ class PollenShooter {
 }
 
 class PollenHolder {
-    static final double HOLD_POS = 0.0;      // tune these on the robot
+    static final double HOLD_POS = 1.0;      // closed, tuned on the robot 2026-12-04
     static final double RELEASE_POS = 0.5;
 
     static final double TUNE_STEP = 0.01;     // G1 left/right trigger: nudge the current position

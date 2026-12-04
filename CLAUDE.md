@@ -34,7 +34,7 @@ over clever ones.
 | `PS` | shooter motor (DcMotorEx) | REVERSE, own PIDF loop (kF 0.00051, kP 0.0005), **3300 RPM**, 28 CPR |
 | `PR` | turret servo (continuous) | REVERSE, BWLL D-pad left/right at full power |
 | `PE` | turret through-bore encoder on a motor port | 8192 CPR, shown as "Rotator angle" |
-| `PH` | pollen stopper servo (gate before the shooter), G1 L1 | HOLD 0.0 / RELEASE 0.5 |
+| `PH` | pollen stopper servo (gate before the shooter), G1 L1 | BWLL: closed 1.0 / open 0.5 (tuned 2026-12-04); SimpleAuto still sets 0.0 |
 
 Robot size: about 45 x 45 cm (17.7 in). The robot will have odometry pods.
 
