@@ -71,6 +71,8 @@ class Control {
     boolean tuneDown;        // gamepad2 D-pad down
     boolean holderToggle;    // L1: pollen stopper (PH) open / closed
     boolean intakeStop;      // G1 D-pad down: intake AND transfer off
+    boolean holderDown;      // G1 left trigger: stopper position -0.01 (tuning)
+    boolean holderUp;        // G1 right trigger: stopper position +0.01 (tuning)
     boolean autoTransferToggle; // G1 D-pad up: auto transfer (from intake current) on / off
     boolean driveToTarget;   // Y (hold), only if Drive.ENABLE_DRIVE_TO_TARGET
     boolean driveModeToggle; // Share / Back: field-relative <-> robot-relative
@@ -93,6 +95,8 @@ class Control {
         tuneDown        = g2.dpad_down;
         holderToggle    = g.left_bumper;
         intakeStop      = g.dpad_down;
+        holderDown      = g.left_trigger  > 0.5;
+        holderUp        = g.right_trigger > 0.5;
         autoTransferToggle = g.dpad_up;
         driveToTarget   = g.y;
         driveModeToggle = g.back;
@@ -443,24 +447,41 @@ class PollenHolder {
     static final double HOLD_POS = 0.0;      // tune these on the robot
     static final double RELEASE_POS = 0.5;
 
+    static final double TUNE_STEP = 0.01;     // G1 left/right trigger: nudge the current position
+
     private final Servo holder;
     private boolean lastButton = false;
+    private boolean lastDown = false, lastUp = false;
     private boolean released = false;
+    private double holdPos = HOLD_POS;       // live values, start from the constants above
+    private double releasePos = RELEASE_POS;
 
     PollenHolder(HardwareMap hardwareMap) {
         holder = hardwareMap.get(Servo.class, "PH");
-        holder.setPosition(HOLD_POS);
+        holder.setPosition(holdPos);
     }
 
     void update(Control c) {
         if (c.holderToggle && !lastButton) {
             released = !released;
-            holder.setPosition(released ? RELEASE_POS : HOLD_POS);
         }
         lastButton = c.holderToggle;
+
+        // Tuning: triggers move whichever position (OPEN or closed) the stopper is in now.
+        double step = 0;
+        if (c.holderDown && !lastDown) step = -TUNE_STEP;
+        if (c.holderUp && !lastUp)     step = TUNE_STEP;
+        lastDown = c.holderDown;
+        lastUp = c.holderUp;
+        if (released) releasePos = Range.clip(releasePos + step, 0.0, 1.0);
+        else          holdPos    = Range.clip(holdPos + step, 0.0, 1.0);
+
+        holder.setPosition(released ? releasePos : holdPos);
     }
 
     boolean isReleased() { return released; }
+    double getHoldPos() { return holdPos; }
+    double getReleasePos() { return releasePos; }
 }
 
 class Telemetry {
@@ -501,6 +522,9 @@ class Telemetry {
         telemetry.addData("Intake current (A)", "%.2f", intake.getCurrentAmps());
         telemetry.addData("Intake", intake.isIntakeOn() ? "ON" : "off");
         telemetry.addData("Pollen stopper", pollenHolder.isReleased() ? "OPEN" : "closed");
+        telemetry.addLine("1. L2 / R2 = stopper position -0.01 / +0.01 (tuning)");
+        telemetry.addData("Stopper closed / open pos", "%.2f / %.2f",
+                pollenHolder.getHoldPos(), pollenHolder.getReleasePos());
         telemetry.addData("Transfer", intake.isTransferRunning()
                 ? (intake.isAutoTransfer() ? "ON (auto, intake current)" : "ON (manual)") : "off");
     }
