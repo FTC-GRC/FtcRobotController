@@ -19,7 +19,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
  *   D-pad up/down     position +/- 0.01      bumpers  +/- 0.05
  *   Y                 PR only: jump 0 deg <-> +180 deg and time the move by eye (sets TURRET_DEG_PER_S)
  *   B                 intake on/off (read the no-ball current, then feed a ball and see the jump)
- * Write the positions you like into PollenSystem (GATE_*, KICK_*) and TurretServo.
+ * Starts from the numbers in TuningValues.java. Type the positions you like back into TuningValues.
  */
 @TeleOp(name = "New Bot Servo Tuner", group = "Test")
 public class NewBotServoTuner extends OpMode {
@@ -71,6 +71,10 @@ public class NewBotServoTuner extends OpMode {
         telemetry.addData("Selected", names[sel] + (enabled[sel] ? "" : "  (press A to enable)"));
         for (int i = 0; i < names.length; i++)
             telemetry.addData(names[i], "%.3f%s", pos[i], enabled[i] ? "" : " (off)");
+        telemetry.addLine("Photo this and send it to Claude. In TuningValues:");
+        telemetry.addLine("  PH -> GATE_CLOSED_POS / GATE_OPEN_POS (now " + TuningValues.GATE_CLOSED_POS + " / " + TuningValues.GATE_OPEN_POS + ")");
+        telemetry.addLine("  PK -> KICK_REST_POS / KICK_UP_POS (now " + TuningValues.KICK_REST_POS + " / " + TuningValues.KICK_UP_POS + ")");
+        telemetry.addLine("  PR -> TURRET_FORWARD_POS (now " + TuningValues.TURRET_FORWARD_POS + ")");
         telemetry.addData("PR as turret angle (deg)", "%.1f", (pos[2] - TurretServo.FORWARD_POS) * TurretServo.DEG_PER_SERVO_RANGE);
         telemetry.addData("Since last Y jump (s)", "%.2f", moveTimer.seconds());
         telemetry.addData("Intake current (A)", "%.2f %s", intake.getCurrent(CurrentUnit.AMPS), intakeOn ? "(on)" : "(off)");

@@ -23,15 +23,15 @@ class TurretServo {
     // ---------------- Hardware ----------------
     static final double SERVO_RANGE_DEG = 320.0;                                 // as programmed in the Swyft programmer
     static final double DEG_PER_SERVO_RANGE = SERVO_RANGE_DEG * 70.0 / 59.0;    // 379.7 turret deg for servo 0..1
-    static final Servo.Direction DIRECTION = Servo.Direction.FORWARD;           // flip if +deg turns the turret RIGHT
+    static final Servo.Direction DIRECTION = TuningValues.TURRET_REVERSED ? Servo.Direction.REVERSE : Servo.Direction.FORWARD;
     // Servo position where the shooter points straight forward. Mesh the gears with PR at 0.5 and the shooter
     // forward; whatever is left over (less than one tooth) you find with the Servo Tuner and put here.
-    static final double FORWARD_POS = 0.5;
-    static final double MIN_DEG = -180.0, MAX_DEG = 180.0;                      // TODO cable limits (mechanical +/-189.8)
+    static final double FORWARD_POS = TuningValues.TURRET_FORWARD_POS;
+    static final double MIN_DEG = TuningValues.TURRET_MIN_DEG, MAX_DEG = TuningValues.TURRET_MAX_DEG;  // cable limits (mechanical +/-189.8)
 
     // ---------------- Timing (MEASURE on the robot: time a 0 -> 180 deg move in the Servo Tuner) ----------------
-    static final double TURRET_DEG_PER_S = 200.0;   // guess for the Torque servo; the Speed servo will be faster
-    static final double SETTLE_S = 0.15;            // extra wait after the estimate says "arrived" (backlash, wobble)
+    static final double TURRET_DEG_PER_S = TuningValues.TURRET_DEG_PER_S;
+    static final double SETTLE_S = TuningValues.TURRET_SETTLE_S;   // extra wait after the estimate says "arrived"
     static final double AIM_TOL_DEG = 2.0;          // to shoot: command within this of the aim (not stuck at a limit)
 
     // ---------------- Driver ----------------
@@ -156,4 +156,5 @@ class TurretServo {
     double getTrimDeg()    { return trimDeg; }
     double getDistanceIn() { return distanceIn; }
     String getStatus()     { return status; }
+    boolean isClamped()    { return clamped; }
 }

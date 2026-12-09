@@ -6,24 +6,22 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 /**
- * TeleOp for the NEW robot (turret on a position servo, gate arm, kicker, 4th-ball sensor).
- * The old "BWLL" TeleOp stays for the old robot.
+ * Match TeleOp for the NEW robot. Control layout agreed with Eva on 2026-12-09.
+ * Everything runs by itself: intake (on from START, reverses at 4 balls, pauses while shooting), auto-transfer,
+ * gate arm, kicker, flywheel and auto-aim. All tuning numbers are in TuningValues.java.
  *
- * Gamepad 1                                   Gamepad 2
- *   left stick   drive                          Y          auto-aim on/off (starts ON)
- *   right stick  turn                           D-pad up/down  far / audience cell
- *   A            reset field heading            D-pad left/right  turn turret (manual mode)
- *   Back/Share   field / robot relative         right stick  aim trim (press = reset)
- *   B            intake on/off                  Back         reset pose (robot on the start spot)
- *   X            flywheel on/off (starts ON)    A (hold)     intake backwards
- *   RIGHT TRIGGER (hold)  SHOOT                 B (hold)     transfer backwards
- *   R1           transfer on/off (manual)       R1           select flywheel gain
- *   D-pad down   intake + manual transfer off   L1 + D-pad up/down  change that gain
- *   D-pad left/right  turn turret (manual mode)
+ * Driver 1 (drives and shoots)                Driver 2 (assists)
+ *   left stick   drive                          L1 / R1      aim at the LEFT / RIGHT cell (as seen from your station)
+ *   right stick  turn                           Y            auto-aim on/off (starts ON)
+ *   R2 (hold)    SHOOT the volley               D-pad L/R    turn the turret by hand (only while auto-aim is off)
+ *   R1           pause / resume the intake      right stick  aim trim (press the stick = trim back to 0)
+ *   L1 (hold)    spit out (intake backwards)    A            auto-transfer on/off (starts ON)
+ *   A            reset field heading            B (hold)     transfer backwards (clear a jam)
+ *   Back/Share   field / robot relative         Back/Share   re-localize: press with the robot on the start spot
  */
 @TeleOp(name = "New Bot", group = "At")
 public class NewBotTeleOp extends OpMode {
-    private final Control control = new Control();   // drive sticks/buttons (shared with BWLL)
+    private final Control control = new Control();   // drive sticks, A and Back of gamepad 1 (shared with BWLL)
     private Drive drive;
     private PollenSystem pollen;
     private TurretServo turret;
@@ -31,7 +29,7 @@ public class NewBotTeleOp extends OpMode {
     private Field.Alliance alliance = Field.Alliance.RED;
     private final ElapsedTime initTimer = new ElapsedTime();
     private boolean startPoseSet = false;
-    private boolean lastB = false, lastX = false, lastR1 = false;
+    private boolean last1R1 = false, last2A = false, last2Y = false, last2Back = false;
 
     @Override
     public void init() {
@@ -52,12 +50,9 @@ public class NewBotTeleOp extends OpMode {
         if (!startPoseSet && initTimer.seconds() > 0.5) { drive.setStartPose(alliance); startPoseSet = true; }
         drive.updateOdometryOnly();
 
-        telemetry.addLine("INIT: D-pad LEFT = RED, D-pad RIGHT = BLUE");
-        telemetry.addData("Alliance", alliance);
-        telemetry.addLine("Robot on the START SPOT, shooter pointing FORWARD. Nothing moves until START.");
+        telemetry.addData("Alliance", "%s   (D-pad LEFT = red, RIGHT = blue)", alliance);
+        telemetry.addLine("Robot on the START SPOT, shooter pointing FORWARD.");
         telemetry.addData("Pinpoint", drive.getStatus());
-        telemetry.addData("Pose X / Y (in) / heading", "%.1f / %.1f / %.1f",
-                drive.getXIn(), drive.getYIn(), Math.toDegrees(drive.getHeadingRad()));
         telemetry.update();
     }
 
@@ -66,32 +61,49 @@ public class NewBotTeleOp extends OpMode {
         if (!startPoseSet) { drive.setStartPose(alliance); startPoseSet = true; }
         drive.start();
         pollen.start();
+        pollen.setIntakeOn(true);      // intake is automatic from the start
+        pollen.setAutoTransfer(true);
         turret.start();
     }
 
     @Override
     public void loop() {
         control.update(gamepad1, gamepad2);
-        if (control.resetPose) drive.setStartPose(alliance);
         drive.update(control);
 
-        // Gamepad 1 toggles
-        if (gamepad1.b && !lastB) pollen.setIntakeOn(!pollen.isIntakeOn());
-        if (gamepad1.x && !lastX) pollen.setFlywheelOn(!pollen.isFlywheelOn());
-        if (gamepad1.right_bumper && !lastR1) pollen.setManualTransfer(!pollen.isManualTransfer());
-        if (gamepad1.dpad_down) { pollen.setIntakeOn(false); pollen.setManualTransfer(false); }
-        lastB = gamepad1.b; lastX = gamepad1.x; lastR1 = gamepad1.right_bumper;
-        pollen.flywheel.tune(gamepad2.right_bumper, gamepad2.left_bumper && gamepad2.dpad_up,
-                gamepad2.left_bumper && gamepad2.dpad_down);
-
-        double manual = (control.turretLeft ? 1 : 0) - (control.turretRight ? 1 : 0);
-        turret.update(gamepad2.y, control.cellFar, control.cellAudience, manual, control.trim, control.trimReset,
-                alliance, drive.getXIn(), drive.getYIn(), drive.getHeadingRad(), drive.isPoseOk());
-
+        // ---- Driver 1 ----
+        if (gamepad1.right_bumper && !last1R1) pollen.setIntakeOn(!pollen.isIntakeOn());
+        last1R1 = gamepad1.right_bumper;
         boolean shoot = gamepad1.right_trigger > 0.5;
-        pollen.update(shoot, turret.isReady(), gamepad2.a, gamepad2.b);
+        boolean spitOut = gamepad1.left_bumper;
+
+        // ---- Driver 2 ----
+        if (gamepad2.a && !last2A) { pollen.setAutoTransfer(!pollen.isAutoTransfer()); buzz(); }
+        if (gamepad2.y && !last2Y) buzz();                    // TurretServo flips auto-aim itself on the Y press
+        if (gamepad2.back && !last2Back) { drive.setStartPose(alliance); buzz(); }
+        last2A = gamepad2.a; last2Y = gamepad2.y; last2Back = gamepad2.back;
+
+        // L1 / R1 = the cell on your left / right. Red drives from x = 0 looking +x, so left = far from the audience;
+        // blue looks the other way, so left = the audience side.
+        boolean leftIsFar = alliance == Field.Alliance.RED;
+        boolean far      = leftIsFar ? gamepad2.left_bumper  : gamepad2.right_bumper;
+        boolean audience = leftIsFar ? gamepad2.right_bumper : gamepad2.left_bumper;
+        double manual = (gamepad2.dpad_left ? 1 : 0) - (gamepad2.dpad_right ? 1 : 0);
+        // Aim where the robot will be AIM_LEAD_S from now, so the turret doesn't trail behind while driving
+        double lead = TuningValues.AIM_LEAD_S;
+        turret.update(gamepad2.y, far, audience, manual, control.trim, control.trimReset, alliance,
+                drive.getXIn() + drive.getVelXIn() * lead, drive.getYIn() + drive.getVelYIn() * lead,
+                drive.getHeadingRad() + drive.getTurnRateRad() * lead, drive.isPoseOk());
+
+        pollen.update(shoot, turret.isReady(), spitOut, gamepad2.b);
 
         showTelemetry(shoot);
+    }
+
+    /** Short rumble on both gamepads, so both drivers notice a mode change. */
+    private void buzz() {
+        gamepad1.rumble(200);
+        gamepad2.rumble(200);
     }
 
     @Override
@@ -101,31 +113,24 @@ public class NewBotTeleOp extends OpMode {
 
     private void showTelemetry(boolean shoot) {
         Flywheel f = pollen.flywheel;
-        telemetry.addData("Alliance / drive", "%s / %s", alliance, drive.getMode());
-        telemetry.addData("SHOOT", "%s%s", pollen.getState(), shoot ? " (trigger held)" : "");
-        telemetry.addData("Balls (estimate) / full / shots", "%d / %s / %d",
-                pollen.getBallCount(), pollen.isFull() ? "FULL" : "no", pollen.getShots());
-        telemetry.addData("Flywheel rpm / target / ready", "%.0f / %.0f / %s",
-                f.getRpm(), Flywheel.TARGET_RPM, f.isReady() ? "YES" : "no");
-        double low = f.getLowestRpm();
-        telemetry.addData("Lowest rpm since gate opened (shot dip)", Double.isNaN(low) || Double.isInfinite(low)
-                ? "-" : String.format("%.0f (%.0f%% below target)", low, 100 * (1 - low / Flywheel.TARGET_RPM)));
-        telemetry.addData("Turret", "%s, ready %s", turret.getStatus(), turret.isReady() ? "YES" : "no");
-        telemetry.addData("Turret cmd / est / aim (deg)", "%.1f / %.1f / %.1f",
-                turret.getCmdDeg(), turret.getEstDeg(), turret.getAimDeg());
-        telemetry.addData("Target", "%s cell, %.0f in, trim %.1f deg",
-                turret.isTargetFar() ? "FAR" : "AUDIENCE", turret.getDistanceIn(), turret.getTrimDeg());
-        telemetry.addData("Intake power / A / base", "%.1f / %.2f / %s", pollen.getIntakePower(), pollen.getAmps(),
-                pollen.isBaselineValid() ? String.format("%.2f (ball > %.2f)", pollen.getBaselineAmps(),
-                        pollen.getBaselineAmps() + PollenSystem.BALL_MARGIN_A) : "measuring");
-        telemetry.addData("Transfer", "%.1f, %s", pollen.getTransferPower(), pollen.getTransferWhy());
-        telemetry.addData("PD sensor (mm)", "%.0f (ball 4 if < %.0f)", pollen.getDistMm(), PollenSystem.FULL_DISTANCE_MM);
-        telemetry.addData("Pose X / Y (in) / heading", "%.1f / %.1f / %.1f  [%s]",
-                drive.getXIn(), drive.getYIn(), Math.toDegrees(drive.getHeadingRad()), drive.getStatus());
-        telemetry.addData("Flywheel gain " + f.getSelectedName(), "kF %.6f kP %.6f kI %.6f kD %.6f",
-                f.getGain(Flywheel.F), f.getGain(Flywheel.P), f.getGain(Flywheel.I), f.getGain(Flywheel.D));
-        telemetry.addLine("1: B intake | X flywheel | R TRIGGER shoot | R1 transfer | D-down all off");
-        telemetry.addLine("2: Y auto-aim | D-up/down cell | R stick trim | A/B hold reverse intake/transfer");
+        boolean leftIsFar = alliance == Field.Alliance.RED;
+        String cell = turret.isTargetFar() == leftIsFar ? "LEFT" : "RIGHT";
+
+        telemetry.addLine(String.format("%s · %s cell · auto-aim %s · auto-transfer %s",
+                alliance, cell, turret.isAutoAim() ? "ON" : "OFF", pollen.isAutoTransfer() ? "ON" : "OFF"));
+        telemetry.addLine(String.format("Balls %d / 4%s%s", pollen.getBallCount(),
+                pollen.isFull() ? "  FULL" : "", pollen.isIntakeOn() ? "" : "  · INTAKE PAUSED (R1)"));
+        telemetry.addLine(String.format("Flywheel %.0f / %.0f rpm  %s", f.getRpm(), Flywheel.TARGET_RPM,
+                f.isReady() ? "READY" : "spinning up"));
+        telemetry.addLine("Turret " + (turret.isReady() ? "on target" : "moving")
+                + String.format("  (trim %+.1f°)", turret.getTrimDeg()));
+        telemetry.addLine(shoot ? "SHOOTING: " + pollen.getState() : "Shooter idle");
+        telemetry.addLine(String.format("Pose x %.1f  y %.1f  h %.0f°", drive.getXIn(), drive.getYIn(),
+                Math.toDegrees(drive.getHeadingRad())));
+
+        // Warnings: only shown when something is wrong
+        if (!drive.isPoseOk())  telemetry.addLine("! Odometry problem: " + drive.getStatus());
+        if (turret.isClamped()) telemetry.addLine("! Aim is past the turret's cable limit: turn the robot");
         telemetry.update();
     }
 }

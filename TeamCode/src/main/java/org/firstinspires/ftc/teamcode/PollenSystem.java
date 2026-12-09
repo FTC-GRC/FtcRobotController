@@ -32,28 +32,28 @@ class PollenSystem {
     // ---------------- Intake current ball detection (tune with telemetry "Intake A") ----------------
     static final double INRUSH_S = 0.3;               // ignore the start-up current spike
     static final double BASELINE_S = 0.5;             // then average this long = the no-ball current
-    static final double BALL_MARGIN_A = 0.35;         // TUNE: this much above the baseline = a ball
+    static final double BALL_MARGIN_A = TuningValues.BALL_MARGIN_A;   // this much above the baseline = a ball
     static final double BALL_HOLD_S = 0.06;           // ...for at least this long (one noisy reading isn't a ball)
     static final double BASELINE_TRACK_TAU_S = 3.0;  // the baseline follows slow changes (battery sag)
     static final double CURRENT_SMOOTHING = 0.5;      // 0..1, smoothing of the current reading per loop
-    static final double TRANSFER_RUN_S = 1.5;         // transfer runs this long after each detected ball
+    static final double TRANSFER_RUN_S = TuningValues.TRANSFER_RUN_S; // transfer runs this long after each detected ball
     static final double INTAKE_REVERSE_POWER = -1.0;  // when full
 
     // ---------------- 4th-ball sensor "PD" ----------------
-    static final double FULL_DISTANCE_MM = 60;        // TUNE: closer than this = ball 4 is there
-    static final double FULL_DELAY_S = 0.5;           // wait this long before reversing the intake
+    static final double FULL_DISTANCE_MM = TuningValues.FULL_DISTANCE_MM; // closer than this = ball 4 is there
+    static final double FULL_DELAY_S = TuningValues.FULL_DELAY_S;     // wait this long before reversing the intake
     static final double DROPOUT_S = 0.15;             // a "no ball" reading shorter than this is ignored
     static final int MAX_BALLS = 4;
 
     // ---------------- Gate arm "PH" and kicker "PK" (REV Smart Robot Servos, 270 deg over 500-2500 us) ----------------
-    // Find the real values with the "New Bot Servo Tuner" OpMode. 0.1 servo = 27 deg.
-    static final double GATE_CLOSED_POS = 0.5;        // TUNE (block). Mount the arm in the block pose with the servo at 0.5
-    static final double GATE_OPEN_POS = 0.67;         // TUNE (open, ~45 deg further; may be 0.33 if it turns the other way)
-    static final double GATE_MOVE_S = 0.2;
-    static final double KICK_REST_POS = 0.5;          // TUNE. Mount the paddle at rest with the servo at 0.5
-    static final double KICK_UP_POS = 0.20;           // TUNE (or 0.80, depends on direction) (~80 deg stroke, never past the bridge in plank 2)
-    static final double KICK_UP_S = 0.3;
-    static final double KICK_DOWN_S = 0.3;
+    // The numbers live in TuningValues.java; find them with the "New Bot Servo Tuner" OpMode.
+    static final double GATE_CLOSED_POS = TuningValues.GATE_CLOSED_POS;
+    static final double GATE_OPEN_POS   = TuningValues.GATE_OPEN_POS;
+    static final double GATE_MOVE_S     = TuningValues.GATE_MOVE_S;
+    static final double KICK_REST_POS   = TuningValues.KICK_REST_POS;
+    static final double KICK_UP_POS     = TuningValues.KICK_UP_POS;
+    static final double KICK_UP_S       = TuningValues.KICK_UP_S;
+    static final double KICK_DOWN_S     = TuningValues.KICK_DOWN_S;
 
     // ---------------- Shooting ----------------
     static final double NO_SHOT_KICK_S = 0.7;         // transfer running this long without a shot -> kick
@@ -70,7 +70,7 @@ class PollenSystem {
     final Flywheel flywheel;
 
     // Commands (set by TeleOp or Auto)
-    private boolean intakeOn = false, flywheelOn = true, manualTransfer = false;
+    private boolean intakeOn = false, flywheelOn = true, manualTransfer = false, autoTransferEnabled = true;
 
     // Intake state
     private double intakePower = 0, amps = 0, baselineAmps = 0, baselineSum = 0;
@@ -122,6 +122,9 @@ class PollenSystem {
     void setIntakeOn(boolean on)         { intakeOn = on; }
     void setFlywheelOn(boolean on)       { flywheelOn = on; }
     void setManualTransfer(boolean on)   { manualTransfer = on; }
+    /** Auto-transfer off = "simple mode": the transfer just runs whenever the intake pulls in (until full). */
+    void setAutoTransfer(boolean on)     { autoTransferEnabled = on; }
+    boolean isAutoTransfer()             { return autoTransferEnabled; }
     boolean isIntakeOn()                 { return intakeOn; }
     boolean isFlywheelOn()               { return flywheelOn; }
     boolean isManualTransfer()           { return manualTransfer; }
@@ -154,6 +157,10 @@ class PollenSystem {
         else if (reverseTransferHeld) { transferPower = -1; transferWhy = "manual reverse"; }
         else if (manualTransfer)      { transferPower = 1;  transferWhy = "manual (R1)"; }
         else if (full)                { transferPower = 0;  transferWhy = "off: robot full"; }
+        else if (!autoTransferEnabled) {
+            transferPower = intakePower > 0 ? 1 : 0;
+            transferWhy = intakePower > 0 ? "simple mode: runs with the intake" : "off (simple mode, intake off)";
+        }
         else if (autoTransfer)        { transferPower = 1;  transferWhy = "auto (ball seen by intake current)"; }
         else                          { transferPower = 0;  transferWhy = "off"; }
         transfer.setPower(transferPower);
@@ -165,7 +172,8 @@ class PollenSystem {
         double want;
         if (reverseHeld)                         want = -1.0;
         else if (!intakeOn)                      want = 0.0;
-        else if (full && !isFeeding())           want = INTAKE_REVERSE_POWER;   // never take a 5th ball
+        else if (isVolley())                     want = 0.0;                    // paused while shooting (Eva 2026-12-09)
+        else if (full)                           want = INTAKE_REVERSE_POWER;   // never take a 5th ball
         else                                     want = 1.0;
         if (want != intakePower) {
             intakePower = want;
@@ -236,11 +244,8 @@ class PollenSystem {
     // ---------------- Shooting ----------------
     private void enter(Shot s) { state = s; stateTimer.reset(); }
 
-    /** Gate open and balls leaving: "full" no longer means "reverse the intake". */
-    private boolean isFeeding() {
-        return state == Shot.OPENING || state == Shot.FEEDING || state == Shot.KICK_UP
-                || state == Shot.KICK_DOWN || state == Shot.EMPTY;
-    }
+    /** From the gate opening until it has closed again: the intake pauses. */
+    boolean isVolley() { return state.ordinal() >= Shot.OPENING.ordinal(); }
 
     private void updateShooting(double dt, boolean held, boolean turretReady, boolean shot, boolean newBall) {
         double t = stateTimer.seconds();
@@ -265,7 +270,8 @@ class PollenSystem {
                 if (!held) { enter(Shot.CLEARING); break; }
                 if (shot) { noShotS = 0; afterKick = false; }
                 // Quick volleys: keep feeding, only pause if the flywheel sagged too far, resume once it's back.
-                if (flywheel.isSagging()) paused = true;
+                if (!TuningValues.VOLLEY_WAIT_FOR_RPM) paused = false;
+                else if (flywheel.isSagging()) paused = true;
                 else if (flywheel.isReady()) paused = false;
                 setShootTransfer(paused ? 0 : 1, paused ? "paused: flywheel recovering" : "shooting");
                 if (!paused) noShotS += dt;
@@ -328,7 +334,7 @@ class PollenSystem {
  * Shooter flywheel "PS": own PIDF velocity loop (gains from the old robot), plus shot detection from the rpm dip.
  */
 class Flywheel {
-    static final double TARGET_RPM = 3100;   // Eva 2026-12-07: 3300 too fast on a charged battery
+    static final double TARGET_RPM = TuningValues.SHOOTER_RPM;
     static final double CPR = 28;
     static final double READY_FRAC = 0.03;     // within 3% of target = ready to shoot
     static final double SAG_FRAC = 0.08;       // more than 8% below target = pause the feed (volleys)
@@ -338,7 +344,8 @@ class Flywheel {
     static final int F = 0, P = 1, I = 2, D = 3;
     static final String[] NAMES = {"kF", "kP", "kI", "kD"};
     static final double[] STEPS = {0.00001, 0.0001, 0.000001, 0.00001};
-    private final double[] gains = {0.00051, 0.0005, 0.0, 0.0};   // kF, kP, kI, kD (old robot)
+    private final double[] gains = {TuningValues.SHOOTER_KF, TuningValues.SHOOTER_KP,
+            TuningValues.SHOOTER_KI, TuningValues.SHOOTER_KD};
     private int selected = F;
     private boolean lastNext = false, lastUp = false, lastDown = false;
 

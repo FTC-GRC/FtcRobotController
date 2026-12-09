@@ -247,6 +247,10 @@ class Drive {
     double getHeadingVelocityDegS() {
         return USE_PEDRO ? 0 : odo.getHeadingVelocity(UnnormalizedAngleUnit.DEGREES);
     }
+    // Field-frame velocities from the Pinpoint (in/s, rad/s), used to aim ahead while driving (from BWLL d3820d9).
+    double getVelXIn()     { return USE_PEDRO ? 0 : odo.getVelX(DistanceUnit.INCH); }
+    double getVelYIn()     { return USE_PEDRO ? 0 : odo.getVelY(DistanceUnit.INCH); }
+    double getTurnRateRad(){ return USE_PEDRO ? 0 : odo.getHeadingVelocity(UnnormalizedAngleUnit.RADIANS); }
     boolean isPoseOk() {
         return USE_PEDRO || odo.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY;
     }
