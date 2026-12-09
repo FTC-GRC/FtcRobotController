@@ -9,6 +9,8 @@ import com.qualcomm.robotcore.hardware.DcMotorEx;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.PwmControl;
+import com.qualcomm.robotcore.hardware.ServoImplEx;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
@@ -19,6 +21,9 @@ import com.pedropathing.paths.PathChain;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.external.navigation.Pose2D;
+import org.firstinspires.ftc.robotcore.external.navigation.UnnormalizedAngleUnit;
+import com.qualcomm.hardware.lynx.LynxModule;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 @TeleOp(name = "BWLL", group = "At")
@@ -29,10 +34,13 @@ public class BetterWithoutLL extends OpMode {
     private PollenShooter pollenShooter;
     private PollenHolder pollenHolder;
     private Telemetry display;
+    private HiveAim.Alliance alliance = HiveAim.Alliance.RED;
 
     @Override
     public void init() {
         control       = new Control();
+        // Read all hub sensors in one go each loop: faster loops, so the turret reacts sooner.
+        for (LynxModule hub : hardwareMap.getAll(LynxModule.class)) hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
         drive         = new Drive(hardwareMap);
         intake        = new Intake(hardwareMap);
         pollenShooter = new PollenShooter(hardwareMap);
@@ -41,18 +49,31 @@ public class BetterWithoutLL extends OpMode {
     }
 
     @Override
+    public void init_loop() {
+        // Pick the alliance before START: D-pad left = RED, D-pad right = BLUE (gamepad 1 or 2).
+        if (gamepad1.dpad_left  || gamepad2.dpad_left)  alliance = HiveAim.Alliance.RED;
+        if (gamepad1.dpad_right || gamepad2.dpad_right) alliance = HiveAim.Alliance.BLUE;
+        telemetry.addData("Alliance (D-pad left RED / right BLUE)", alliance);
+        telemetry.addLine("Start spot: back against the alliance wall, facing the HIVE,");
+        telemetry.addLine("right side (RED) touching the FLOWER on that wall.");
+        telemetry.addData("Pinpoint status", drive.getStatus());
+        telemetry.update();
+    }
+
+    @Override
     public void loop() {
         control.update(gamepad1, gamepad2);
         drive.update(control);
         intake.update(control);
-        pollenShooter.update(control);
+        pollenShooter.update(control, drive, alliance);
         pollenHolder.update(control);
-        display.update(drive, pollenShooter, intake, pollenHolder);
+        display.update(drive, pollenShooter, intake, pollenHolder, alliance);
     }
 
     @Override
     public void start() {
-        drive.start();
+        drive.start(alliance);
+        pollenShooter.start(alliance);
     }
 }
 
@@ -76,8 +97,11 @@ class Control {
     boolean autoTransferToggle; // G1 D-pad up: auto transfer (from intake current) on / off
     boolean driveToTarget;   // Y (hold), only if Drive.ENABLE_DRIVE_TO_TARGET
     boolean driveModeToggle; // Share / Back: field-relative <-> robot-relative
-    boolean reverseIntake;   // G2 A (not used yet)
-    boolean reverseTransfer; // G2 B (not used yet)
+    boolean turretSnapLeft;  // G2 X: turret jumps to +90 (left), speed test
+    boolean turretSnapCenter;// G2 Y: turret jumps to 0
+    boolean turretSnapRight; // G2 B: turret jumps to -90 (right)
+    boolean autoAimToggle;   // G2 A: turret auto-aim at the HIVE on / off
+    boolean cellToggle;      // G2 L1: aim at the other HIVE cell (audience side / far side)
 
     void update(Gamepad g, Gamepad g2) {
         forward = deadband(-g.left_stick_y);
@@ -100,8 +124,11 @@ class Control {
         autoTransferToggle = g.dpad_up;
         driveToTarget   = g.y;
         driveModeToggle = g.back;
-        reverseIntake   = g2.a;
-        reverseTransfer = g2.b;
+        turretSnapLeft   = g2.x;
+        turretSnapCenter = g2.y;
+        turretSnapRight  = g2.b;
+        autoAimToggle    = g2.a;
+        cellToggle       = g2.left_bumper;
     }
 
     private double deadband(double value) {
@@ -156,16 +183,33 @@ class Drive {
             m.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.BRAKE);
         }
 
-        odo.setOffsets(-84.0, -168.0, DistanceUnit.MM);
+        // Same Pinpoint setup as SimpleAuto (CAD offsets, strafe pod reversed, checked 2026-12-03).
+        // The turret auto-aim needs correct X/Y, not only the heading.
+        odo.setOffsets(0.0, 32.0, DistanceUnit.MM);
         odo.setEncoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_4_BAR_POD);
         odo.setEncoderDirections(GoBildaPinpointDriver.EncoderDirection.FORWARD,
-                GoBildaPinpointDriver.EncoderDirection.FORWARD);
+                GoBildaPinpointDriver.EncoderDirection.REVERSED);
         odo.resetPosAndIMU();   // robot must be still for a moment after INIT
     }
 
-    void start() {
-        if (USE_PEDRO) follower.startTeleopDrive();
+    void start(HiveAim.Alliance alliance) {
+        if (USE_PEDRO) { follower.startTeleopDrive(); return; }
+        // The robot is on the start spot: tell the Pinpoint where that is on the field.
+        double h = HiveAim.startHeadingDeg(alliance);
+        odo.setPosition(new Pose2D(DistanceUnit.INCH, HiveAim.startX(alliance), HiveAim.startY(alliance),
+                AngleUnit.DEGREES, h));
+        headingOffsetRad = Math.toRadians(h);   // field-relative drive: "forward" = away from the driver
     }
+
+    // Field pose for the turret aim (inches, radians). Hand-written drive only.
+    double getXIn()       { return USE_PEDRO ? follower.getPose().getX() : odo.getPosition().getX(DistanceUnit.INCH); }
+    double getYIn()       { return USE_PEDRO ? follower.getPose().getY() : odo.getPosition().getY(DistanceUnit.INCH); }
+    double getHeadingRad(){ return USE_PEDRO ? follower.getHeading() : odo.getPosition().getHeading(AngleUnit.RADIANS); }
+    // Field-frame velocities from the Pinpoint (in/s, rad/s), used to aim ahead while driving.
+    double getVelXIn()    { return USE_PEDRO ? 0 : odo.getVelX(DistanceUnit.INCH); }
+    double getVelYIn()    { return USE_PEDRO ? 0 : odo.getVelY(DistanceUnit.INCH); }
+    double getTurnRateRad(){ return USE_PEDRO ? 0 : odo.getHeadingVelocity(UnnormalizedAngleUnit.RADIANS); }
+    boolean isPoseOk()    { return !USE_PEDRO && odo.getDeviceStatus() == GoBildaPinpointDriver.DeviceStatus.READY; }
 
     void update(Control c) {
         if (c.driveModeToggle && !lastToggle) fieldRelative = !fieldRelative;
@@ -353,7 +397,20 @@ class PollenShooter {
     private final ElapsedTime timer = new ElapsedTime();
 
     private final DcMotorEx shooter;
-    private final CRServo rotator;
+    // PR turret servo: Swyft Torque in POSITION mode, programmed to 320 deg, PWM 500-2500 us.
+    // Turret angle = servo angle x 70/59, so position = 0.5 + turretDeg / 379.7, range +/-189.8 deg.
+    static final double TURRET_DEG_PER_POS = 379.7;
+    static final double TURRET_MAX_DEG = 180.0;   // mechanical limit +/-189.8
+    // Auto-aim looks this far ahead (pose + velocity x time), so the turret does not trail behind while
+    // driving or turning. Turret still lags while moving -> raise; overshoots / leads when stopping -> lower.
+    static final double AIM_LEAD_S = 0.15;
+    static final double TURRET_SPEED_DEG_PER_S = 400;  // how fast the D-pad moves the target
+    private final ServoImplEx rotator;
+    private double turretDeg = 0;                        // 0 = center (position 0.5)
+    private boolean autoAim = false, targetFar = false, lastAutoButton = false, lastCellButton = false;
+    private double aimDeg = 0, distanceIn = 0;
+    private String turretStatus = "MANUAL";
+    private final ElapsedTime turretTimer = new ElapsedTime();
     private final DcMotor encoder;
 
     private boolean lastShooterButton = false;
@@ -361,7 +418,7 @@ class PollenShooter {
 
     PollenShooter(HardwareMap hardwareMap) {
         shooter = hardwareMap.get(DcMotorEx.class, "PS");
-        rotator = hardwareMap.get(CRServo.class, "PR");
+        rotator = hardwareMap.get(ServoImplEx.class, "PR");   // configure PR as "Servo", not continuous
         encoder = hardwareMap.tryGet(DcMotor.class, "PE");   // null if PE is not in the robot config
 
         shooter.setDirection(DcMotorSimple.Direction.REVERSE);
@@ -370,7 +427,9 @@ class PollenShooter {
         // and RUN_USING_ENCODER would add the hub's own velocity PID on top of it.
         shooter.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
 
-        rotator.setDirection(DcMotorSimple.Direction.REVERSE);
+        rotator.setPwmRange(new PwmControl.PwmRange(500, 2500));
+        rotator.setDirection(Servo.Direction.FORWARD);   // same as TurretServo on GitHub (ae8052d); flip if D-pad right turns it the wrong way
+        // No setPosition here, so the turret does not move during INIT. It goes to center on the first loop after START.
 
         if (encoder != null) {
             encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
@@ -380,7 +439,11 @@ class PollenShooter {
         timer.reset();
     }
 
-    void update(Control c) {
+    void start(HiveAim.Alliance alliance) {
+        targetFar = HiveAim.startCellIsFar(alliance);   // the upward-facing cell at the start
+    }
+
+    void update(Control c, Drive drive, HiveAim.Alliance alliance) {
         tune(c);
 
         if (c.pollenToggle && !lastShooterButton) {
@@ -413,14 +476,40 @@ class PollenShooter {
         shooter.setPower(power);
         lastMeasured = measured;
 
-        // PR rotator: full forward, full reverse, or stop. Only these three values are sent.
-        if (c.ringForward) {
-            rotator.setPower(1.0);
-        } else if (c.ringReverse) {
-            rotator.setPower(-1.0);
+        // PR turret (position mode).
+        double turretDt = Math.min(turretTimer.seconds(), 0.1);
+        turretTimer.reset();
+        if (c.autoAimToggle && !lastAutoButton) autoAim = !autoAim;
+        if (c.cellToggle && !lastCellButton)    targetFar = !targetFar;
+        lastAutoButton = c.autoAimToggle;
+        lastCellButton = c.cellToggle;
+
+        // Aim is always computed, so it can be checked on telemetry in manual mode too.
+        boolean poseOk = drive.isPoseOk();
+        double px = drive.getXIn() + drive.getVelXIn() * AIM_LEAD_S;
+        double py = drive.getYIn() + drive.getVelYIn() * AIM_LEAD_S;
+        double ph = drive.getHeadingRad() + drive.getTurnRateRad() * AIM_LEAD_S;
+        aimDeg = HiveAim.turretAngleDeg(alliance, targetFar, px, py, ph);
+        distanceIn = HiveAim.distanceIn(alliance, targetFar, drive.getXIn(), drive.getYIn());
+        boolean manualInput = c.ringForward || c.ringReverse || c.turretSnapLeft || c.turretSnapCenter || c.turretSnapRight;
+        if (manualInput) autoAim = false;   // any manual turret button takes over
+
+        if (autoAim && poseOk) {
+            turretDeg = HiveAim.chooseWithinLimits(aimDeg, turretDeg, TURRET_MAX_DEG);
+            turretStatus = "AUTO-AIM at HIVE";
         } else {
-            rotator.setPower(0.0);
+            turretStatus = autoAim ? "AUTO: Pinpoint not ready, holding" : "MANUAL";
         }
+
+        // Manual: hold D-pad right/left to move the target angle, release to stay there.
+        if (c.ringForward) turretDeg -= TURRET_SPEED_DEG_PER_S * turretDt;   // right = clockwise (+deg is left, as in TurretServo)
+        if (c.ringReverse) turretDeg += TURRET_SPEED_DEG_PER_S * turretDt;
+        // Speed test: jump straight to a position, so the servo moves at its own full speed.
+        if (c.turretSnapLeft)   turretDeg = 90;
+        if (c.turretSnapCenter) turretDeg = 0;
+        if (c.turretSnapRight)  turretDeg = -90;
+        turretDeg = Range.clip(turretDeg, -TURRET_MAX_DEG, TURRET_MAX_DEG);
+        rotator.setPosition(getTurretPosition());
     }
 
     private void tune(Control c) {
@@ -431,6 +520,13 @@ class PollenShooter {
         lastUp = c.tuneUp;
         lastDown = c.tuneDown;
     }
+
+    double getTurretDeg() { return turretDeg; }
+    double getAimDeg() { return aimDeg; }
+    double getDistanceIn() { return distanceIn; }
+    boolean isTargetFar() { return targetFar; }
+    String getTurretStatus() { return turretStatus; }
+    double getTurretPosition() { return Range.clip(0.5 + turretDeg / TURRET_DEG_PER_POS, 0.0, 1.0); }
 
     double getAngleDegrees() {
         if (encoder == null) return Double.NaN;   // PE not configured
@@ -495,10 +591,19 @@ class Telemetry {
         this.telemetry = telemetry;
     }
 
-    void update(Drive drive, PollenShooter pollenShooter, Intake intake, PollenHolder pollenHolder) {
+    void update(Drive drive, PollenShooter pollenShooter, Intake intake, PollenHolder pollenHolder,
+                HiveAim.Alliance alliance) {
+        telemetry.addLine("2. A = turret auto-aim at HIVE on/off, L1 = other cell (D-pad or X/Y/B = manual)");
+        telemetry.addData("Turret", "%s, %s, cell %s", pollenShooter.getTurretStatus(), alliance,
+                pollenShooter.isTargetFar() ? "FAR" : "AUDIENCE");
+        telemetry.addData("Turret aim / cmd (deg)", "%.1f / %.1f", pollenShooter.getAimDeg(), pollenShooter.getTurretDeg());
+        telemetry.addData("Robot X / Y (in), heading (deg)", "%.1f / %.1f, %.1f",
+                drive.getXIn(), drive.getYIn(), Math.toDegrees(drive.getHeadingRad()));
+        telemetry.addData("Distance to cell (in)", "%.0f", pollenShooter.getDistanceIn());
         telemetry.addLine("1. Left joystick = robot direction");
         telemetry.addLine("1. Right joystick = turn robot");
-        telemetry.addLine("1+2. D-pad right/left = rotate PR (release to stop)");
+        telemetry.addLine("1+2. D-pad right/left = turn turret PR (position servo, holds when released)");
+        telemetry.addLine("2. X / Y / B = turret jump to left 90 / center / right 90 (speed test)");
         telemetry.addLine("1. A (✕) = reset field heading");
         telemetry.addLine("1. Share/Back = toggle field / robot relative");
         if (Drive.ENABLE_DRIVE_TO_TARGET) telemetry.addLine("1. △ hold = drive to target");
@@ -515,7 +620,9 @@ class Telemetry {
         telemetry.addData("Raw heading (deg)", "%.1f", drive.getRawHeadingDegrees());
         telemetry.addData("Field heading (deg)", "%.1f", drive.getHeadingDegrees());
         telemetry.addData("Odo X / Y (mm)", "%.0f / %.0f", drive.getXmm(), drive.getYmm());
-        telemetry.addData("Rotator angle (deg)", "%.1f", pollenShooter.getAngleDegrees());
+        telemetry.addData("Turret target (deg) / servo pos", "%.1f / %.3f",
+                pollenShooter.getTurretDeg(), pollenShooter.getTurretPosition());
+        telemetry.addData("Rotator encoder PE (deg)", "%.1f", pollenShooter.getAngleDegrees());
         telemetry.addData("Shooter RPM", "%.0f", pollenShooter.getShooterRpm());
         telemetry.addData("Shooter target RPM", "%.0f", PollenShooter.SHOOTER_TARGET_RPM);
         telemetry.addData("Shooter power", "%.2f", pollenShooter.getPower());
