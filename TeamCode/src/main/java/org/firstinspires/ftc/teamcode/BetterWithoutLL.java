@@ -362,7 +362,7 @@ class PollenShooter {
     PollenShooter(HardwareMap hardwareMap) {
         shooter = hardwareMap.get(DcMotorEx.class, "PS");
         rotator = hardwareMap.get(CRServo.class, "PR");
-        encoder = hardwareMap.get(DcMotor.class, "PE");
+        encoder = hardwareMap.tryGet(DcMotor.class, "PE");   // null if PE is not in the robot config
 
         shooter.setDirection(DcMotorSimple.Direction.REVERSE);
         shooter.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
@@ -372,8 +372,10 @@ class PollenShooter {
 
         rotator.setDirection(DcMotorSimple.Direction.REVERSE);
 
-        encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        if (encoder != null) {
+            encoder.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
+            encoder.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        }
 
         timer.reset();
     }
@@ -431,6 +433,7 @@ class PollenShooter {
     }
 
     double getAngleDegrees() {
+        if (encoder == null) return Double.NaN;   // PE not configured
         return encoder.getCurrentPosition() * 360.0 / COUNTS_PER_RING_REV;
     }
 
@@ -457,8 +460,8 @@ class PollenHolder {
     private double releasePos = RELEASE_POS;
 
     PollenHolder(HardwareMap hardwareMap) {
-        holder = hardwareMap.get(Servo.class, "PH");
-        holder.setPosition(holdPos);
+        holder = hardwareMap.tryGet(Servo.class, "PH");   // null if the stopper servo is not on the robot yet
+        if (holder != null) holder.setPosition(holdPos);
     }
 
     void update(Control c) {
@@ -476,10 +479,11 @@ class PollenHolder {
         if (released) releasePos = Range.clip(releasePos + step, 0.0, 1.0);
         else          holdPos    = Range.clip(holdPos + step, 0.0, 1.0);
 
-        holder.setPosition(released ? releasePos : holdPos);
+        if (holder != null) holder.setPosition(released ? releasePos : holdPos);
     }
 
     boolean isReleased() { return released; }
+    boolean isPresent() { return holder != null; }
     double getHoldPos() { return holdPos; }
     double getReleasePos() { return releasePos; }
 }
@@ -521,7 +525,8 @@ class Telemetry {
                 pollenShooter.getGain(PollenShooter.I), pollenShooter.getGain(PollenShooter.D));
         telemetry.addData("Intake current (A)", "%.2f", intake.getCurrentAmps());
         telemetry.addData("Intake", intake.isIntakeOn() ? "ON" : "off");
-        telemetry.addData("Pollen stopper", pollenHolder.isReleased() ? "OPEN" : "closed");
+        telemetry.addData("Pollen stopper", !pollenHolder.isPresent() ? "NOT CONFIGURED (PH)"
+                : pollenHolder.isReleased() ? "OPEN" : "closed");
         telemetry.addLine("1. L2 / R2 = stopper position -0.01 / +0.01 (tuning)");
         telemetry.addData("Stopper closed / open pos", "%.2f / %.2f",
                 pollenHolder.getHoldPos(), pollenHolder.getReleasePos());
