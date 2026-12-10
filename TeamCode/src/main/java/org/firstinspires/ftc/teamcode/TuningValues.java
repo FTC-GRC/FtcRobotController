@@ -13,13 +13,13 @@ final class TuningValues {
     private TuningValues() {}
 
     // ================= Gate arm "PH" (stops the pollen before the shooter) =================
-    static final double GATE_CLOSED_POS = 1.0;     // arm blocks the ball (tuned on the robot in BWLL, 2026-12-04)
-    static final double GATE_OPEN_POS   = 0.5;     // arm out of the way (tuned on the robot in BWLL, 2026-12-04)
+    static final double GATE_CLOSED_POS = 1.0;     // arm blocks the ball (Servo Tuner on the robot, 2026-12-10)
+    static final double GATE_OPEN_POS   = 0.5;     // arm out of the way (Servo Tuner on the robot, 2026-12-10)
     static final double GATE_MOVE_S     = 0.2;     // time the arm needs to open or close
 
     // ================= Kicker "PK" (lifts the last ball into the shooter) =================
-    static final double KICK_REST_POS = 0.5;       // TUNE: paddle down. Mount the paddle at rest with the servo at 0.5
-    static final double KICK_UP_POS   = 0.20;      // TUNE: paddle up (~80 deg; or 0.80 the other way). Never past the bridge in plank 2
+    static final double KICK_REST_POS = 0.48;      // paddle down (Servo Tuner on the robot, 2026-12-10)
+    static final double KICK_UP_POS   = 0.82;      // paddle up (Servo Tuner on the robot, 2026-12-10). Never past the bridge in plank 2
     static final double KICK_UP_S     = 0.3;       // time the paddle needs to go up
     static final double KICK_DOWN_S   = 0.3;       // ...and down
 
