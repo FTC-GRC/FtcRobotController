@@ -120,6 +120,8 @@ public class NewBotTeleOp extends OpMode {
                 alliance, cell, turret.isAutoAim() ? "ON" : "OFF", pollen.isAutoTransfer() ? "ON" : "OFF"));
         telemetry.addLine(String.format("Balls %d / 4%s%s", pollen.getBallCount(),
                 pollen.isFull() ? "  FULL" : "", pollen.isIntakeOn() ? "" : "  · INTAKE PAUSED (R1)"));
+        telemetry.addLine(String.format("4th-ball sensor PD %.0f mm (ball 4 = under %.0f mm)",
+                pollen.getDistMm(), PollenSystem.FULL_DISTANCE_MM));
         telemetry.addLine(String.format("Flywheel %.0f / %.0f rpm  %s", f.getRpm(), Flywheel.TARGET_RPM,
                 f.isReady() ? "READY" : "spinning up"));
         telemetry.addLine("Turret " + (turret.isReady() ? "on target" : "moving")
