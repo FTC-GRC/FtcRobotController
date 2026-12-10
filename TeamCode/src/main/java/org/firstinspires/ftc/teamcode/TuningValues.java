@@ -45,7 +45,7 @@ final class TuningValues {
 
     // ================= Ball detection =================
     static final double BALL_MARGIN_A  = 0.35;     // TUNE: intake current this much above normal = a ball came in
-    static final double FULL_DISTANCE_MM = 60;     // TUNE: "PD" sees something closer than this = ball 4 is there
+    static final double FULL_DISTANCE_MM = 30;     // "PD" closer than this = ball 4. 2026-12-10: ball ~6 mm, empty ~60 mm (60 was too close to empty)
     static final double FULL_DELAY_S   = 0.5;      // ball 4 seen this long -> intake reverses
     static final double TRANSFER_RUN_S = 1.5;      // transfer runs this long after each ball
 }
