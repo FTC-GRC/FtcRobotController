@@ -20,7 +20,7 @@ final class TuningValues {
     // ================= Kicker "PK" (lifts the last ball into the shooter) =================
     static final double KICK_REST_POS = 0.48;      // paddle down (Servo Tuner on the robot, 2026-12-10)
     static final double KICK_UP_POS   = 0.82;      // paddle up (Servo Tuner on the robot, 2026-12-10). Never past the bridge in plank 2
-    static final double KICK_UP_S     = 0.3;       // time the paddle needs to go up
+    static final double KICK_UP_S     = 0.6;       // time the paddle stays going up (0.3 was too short to reach KICK_UP_POS)
     static final double KICK_DOWN_S   = 0.3;       // ...and down
 
     // ================= Turret "PR" (Swyft servo in position mode, 320 deg) =================
@@ -35,7 +35,7 @@ final class TuningValues {
     static final double AIM_LEAD_S = 0.15;
 
     // ================= Shooter flywheel "PS" =================
-    static final double SHOOTER_RPM = 3200;        // Eva 2026-12-09 (BWLL)
+    static final double SHOOTER_RPM = 3300;        // Eva 2026-12-10: a little higher than 3200
     static final double SHOOTER_KF = 0.00048;      // was 0.00051 (old robot): new robot ran ~200 rpm too fast. Fine-tune in the Flywheel Tuner
     static final double SHOOTER_KP = 0.0005;
     static final double SHOOTER_KI = 0.0;
@@ -47,5 +47,5 @@ final class TuningValues {
     static final double BALL_MARGIN_A  = 0.35;     // TUNE: intake current this much above normal = a ball came in
     static final double FULL_DISTANCE_MM = 30;     // "PD" closer than this = ball 4. 2026-12-10: ball ~6 mm, empty ~60 mm (60 was too close to empty)
     static final double FULL_DELAY_S   = 0.5;      // ball 4 seen this long -> intake reverses
-    static final double TRANSFER_RUN_S = 1.5;      // transfer runs this long after each ball
+    static final double TRANSFER_RUN_S = 2.0;      // transfer runs this long after each ball (was 1.5, already at full power)
 }
