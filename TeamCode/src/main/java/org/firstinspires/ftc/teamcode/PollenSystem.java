@@ -396,7 +396,8 @@ class Flywheel {
     void resetLowest()     { lowestRpm = Double.POSITIVE_INFINITY; }
     double getLowestRpm()  { return lowestRpm; }
 
-    boolean isReady()   { return on && Math.abs(rpm - TARGET_RPM) <= TARGET_RPM * READY_FRAC; }
+    // Ready = at most 3% below target. Faster than target is fine (2026-12-10: it ran ~3400 for a 3200 target).
+    boolean isReady()   { return on && rpm >= TARGET_RPM * (1 - READY_FRAC); }
     boolean isSagging() { return rpm < TARGET_RPM * (1 - SAG_FRAC); }
 
     void tune(boolean next, boolean up, boolean down) {

@@ -36,7 +36,7 @@ final class TuningValues {
 
     // ================= Shooter flywheel "PS" =================
     static final double SHOOTER_RPM = 3200;        // Eva 2026-12-09 (BWLL)
-    static final double SHOOTER_KF = 0.00051;      // gains from the old robot; find better ones in the Flywheel Tuner
+    static final double SHOOTER_KF = 0.00048;      // was 0.00051 (old robot): new robot ran ~200 rpm too fast. Fine-tune in the Flywheel Tuner
     static final double SHOOTER_KP = 0.0005;
     static final double SHOOTER_KI = 0.0;
     static final double SHOOTER_KD = 0.0;
