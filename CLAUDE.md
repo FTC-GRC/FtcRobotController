@@ -76,6 +76,15 @@ Robot size: about 45 x 45 cm (17.7 in). The robot will have odometry pods.
 - Gamepad 2: Y auto-aim on/off, D-pad up/down far/audience cell, right stick trim, Back = reset pose on the start spot,
   hold L1 + D-pad up/down = shooter gain tuning.
 
+## New Bot TeleOp aiming (2026-12-14)
+- Cell choice is automatic: turret below y = 72 aims at the audience cell, above it at the far cell (3 in margin,
+  no switching mid-volley). Gamepad 2 L1 / R1 held = force the left / right cell.
+- Flywheel rpm (Eva 2026-12-15): `SHOOTER_RPM` 3420 up to 2.0 m from the cell lip (and without odometry),
+  `SHOOTER_RPM_FAR` 4100 beyond 2.0 m, with 5 cm hysteresis. Replaces the model's rpm table.
+
+- Turret moves go through `TurretMotion`: speed and acceleration limits (`TURRET_MAX_SPEED`, `TURRET_MAX_ACCEL`) so the
+  gears don't skip, and a +/-188 deg range so it doesn't flip a full turn when the HIVE is straight behind the robot.
+
 ## Field geometry used for the auto (BIOBUZZ, from manual figures, +/- 1 in)
 Field is 144 x 144 in. Origin is the audience-left corner; x runs toward the blue wall, y away from the audience.
 Red alliance wall is x = 0; red side is columns A–C (x < 72).

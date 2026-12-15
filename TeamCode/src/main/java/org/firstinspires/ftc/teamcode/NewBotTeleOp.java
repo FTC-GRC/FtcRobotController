@@ -9,9 +9,10 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  * Match TeleOp for the NEW robot. Control layout agreed with Eva on 2026-12-09.
  * Everything runs by itself: intake (on from START, reverses at 4 balls, pauses while shooting), auto-transfer,
  * gate arm, kicker, flywheel and auto-aim. All tuning numbers are in TuningValues.java.
+ * The robot's side of the field decides which cell it aims at; its distance to that cell sets the flywheel rpm.
  *
  * Driver 1 (drives and shoots)                Driver 2 (assists)
- *   left stick   drive                          L1 / R1      aim at the LEFT / RIGHT cell (as seen from your station)
+ *   left stick   drive                          L1 / R1      HOLD = force the LEFT / RIGHT cell, let go = automatic
  *   right stick  turn                           Y            auto-aim on/off (starts ON)
  *   R2 (hold)    SHOOT the volley               D-pad L/R    turn the turret by hand (only while auto-aim is off)
  *   R1           pause / resume the intake      right stick  aim trim (press the stick = trim back to 0)
@@ -29,6 +30,7 @@ public class NewBotTeleOp extends OpMode {
     private Field.Alliance alliance = Field.Alliance.RED;
     private final ElapsedTime initTimer = new ElapsedTime();
     private boolean startPoseSet = false;
+    private boolean farShot = false;   // flywheel is on the far (> 2 m) speed
     private boolean last1R1 = false, last2A = false, last2Y = false, last2Back = false;
 
     @Override
@@ -83,18 +85,26 @@ public class NewBotTeleOp extends OpMode {
         if (gamepad2.back && !last2Back) { drive.setStartPose(alliance); buzz(); }
         last2A = gamepad2.a; last2Y = gamepad2.y; last2Back = gamepad2.back;
 
-        // L1 / R1 = the cell on your left / right. Red drives from x = 0 looking +x, so left = far from the audience;
-        // blue looks the other way, so left = the audience side.
+        // Which cell to aim at is picked automatically in TurretServo, from the robot's side of the field.
+        // Driver 2 can hold L1 / R1 to force the cell on their left / right (from the drive station). Red looks along +x
+        // from x = 0, so their left = far from the audience; blue looks the other way, so their left = the audience side.
         boolean leftIsFar = alliance == Field.Alliance.RED;
         boolean far      = leftIsFar ? gamepad2.left_bumper  : gamepad2.right_bumper;
         boolean audience = leftIsFar ? gamepad2.right_bumper : gamepad2.left_bumper;
         double manual = (gamepad2.dpad_left ? 1 : 0) - (gamepad2.dpad_right ? 1 : 0);
         // Aim where the robot will be AIM_LEAD_S from now, so the turret doesn't trail behind while driving
         double lead = TuningValues.AIM_LEAD_S;
-        turret.update(gamepad2.y, far, audience, manual, control.trim, control.trimReset, alliance,
+        turret.update(gamepad2.y, far, audience, /* lockCell: no switching mid-volley */ pollen.isVolley(), manual, control.trim, control.trimReset, alliance,
                 drive.getXIn() + drive.getVelXIn() * lead, drive.getYIn() + drive.getVelYIn() * lead,
                 drive.getHeadingRad() + drive.getTurnRateRad() * lead, drive.isPoseOk());
 
+        // Flywheel speed: 3420 rpm normally, 4100 rpm further than 2 m from the HIVE (TuningValues.shooterRpm).
+        // Set every loop, so it follows the robot while it drives. Uses the distance TurretServo just worked out for
+        // the chosen cell. Without odometry we don't know the distance, so use the normal speed.
+        double rpm = drive.isPoseOk()
+                ? TuningValues.shooterRpm(turret.getLipDistanceM(), farShot) : TuningValues.SHOOTER_RPM;
+        farShot = rpm == TuningValues.SHOOTER_RPM_FAR;
+        pollen.flywheel.setTargetRpm(rpm);
         pollen.update(shoot, turret.isReady(), spitOut, gamepad2.b);
 
         showTelemetry(shoot);
@@ -122,10 +132,10 @@ public class NewBotTeleOp extends OpMode {
                 pollen.isFull() ? "  FULL" : "", pollen.isIntakeOn() ? "" : "  · INTAKE PAUSED (R1)"));
         telemetry.addLine(String.format("4th-ball sensor PD %.0f mm (ball 4 = under %.0f mm)",
                 pollen.getDistMm(), PollenSystem.FULL_DISTANCE_MM));
-        telemetry.addLine(String.format("Flywheel %.0f / %.0f rpm  %s", f.getRpm(), Flywheel.TARGET_RPM,
+        telemetry.addLine(String.format("Flywheel %.0f / %.0f rpm for %.2f m  %s", f.getRpm(), f.getTargetRpm(), turret.getLipDistanceM(),
                 f.isReady() ? "READY" : "spinning up"));
         telemetry.addLine("Turret " + (turret.isReady() ? "on target" : "moving")
-                + String.format("  (trim %+.1f°)", turret.getTrimDeg()));
+                + String.format("  at %.0f°, aim %.0f° (trim %+.1f°)", turret.getCmdDeg(), turret.getAimDeg(), turret.getTrimDeg()));
         telemetry.addLine(shoot ? "SHOOTING: " + pollen.getState() : "Shooter idle");
         telemetry.addLine(String.format("Pose x %.1f  y %.1f  h %.0f°", drive.getXIn(), drive.getYIn(),
                 Math.toDegrees(drive.getHeadingRad())));

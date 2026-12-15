@@ -55,6 +55,8 @@ class Field {
         // in FIELD terms, so the driver's choice means the same physical end on both alliances.
         return far ? CELL_FAR_Y : CELL_AUDIENCE_Y;
     }
+    /** Middle of the cell's bottom lip, on the outer end of the HIVE. The shooter rpm table counts distance from here. */
+    static double cellLipY(boolean far) { return far ? 72.0 + 42.9 / 2 : 72.0 - 42.9 / 2; }   // 93.45 / 50.55
     /** Upward-facing cell at the start of the match: RED = audience side, BLUE = far side. */
     static boolean startCellIsFar(Alliance a) { return a == Alliance.BLUE; }
 }

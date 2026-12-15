@@ -334,7 +334,9 @@ class PollenSystem {
  * Shooter flywheel "PS": own PIDF velocity loop (gains from the old robot), plus shot detection from the rpm dip.
  */
 class Flywheel {
-    static final double TARGET_RPM = TuningValues.SHOOTER_RPM;
+    // Speed the flywheel aims for. Starts at the base rpm; the New Bot TeleOp changes it every loop with setTargetRpm()
+    // from the distance to the HIVE. "ready", "sagging" and shot counting all compare against this number.
+    private double targetRpm = TuningValues.SHOOTER_RPM;
     static final double CPR = 28;
     static final double READY_FRAC = 0.03;     // within 3% of target = ready to shoot
     static final double SAG_FRAC = 0.08;       // more than 8% below target = pause the feed (volleys)
@@ -364,7 +366,7 @@ class Flywheel {
         on = wantOn;
         double measured = motor.getVelocity();
         rpm = measured * 60.0 / CPR;
-        double target = TARGET_RPM * CPR / 60.0;
+        double target = targetRpm * CPR / 60.0;
         if (on) {
             double error = target - measured;
             integral += error * dt;
@@ -383,8 +385,8 @@ class Flywheel {
 
         // Shot = rpm falls from near target to clearly below it
         if (!on) dipArmed = false;
-        else if (rpm >= TARGET_RPM * (1 - DIP_ARM_FRAC)) dipArmed = true;
-        else if (dipArmed && rpm < TARGET_RPM * (1 - DIP_FRAC)) { dipArmed = false; shotEvent = true; }
+        else if (rpm >= targetRpm * (1 - DIP_ARM_FRAC)) dipArmed = true;
+        else if (dipArmed && rpm < targetRpm * (1 - DIP_FRAC)) { dipArmed = false; shotEvent = true; }
         if (on) lowestRpm = Math.min(lowestRpm, rpm);
     }
 
@@ -397,8 +399,8 @@ class Flywheel {
     double getLowestRpm()  { return lowestRpm; }
 
     // Ready = at most 3% below target. Faster than target is fine (2026-12-10: it ran ~3400 for a 3200 target).
-    boolean isReady()   { return on && rpm >= TARGET_RPM * (1 - READY_FRAC); }
-    boolean isSagging() { return rpm < TARGET_RPM * (1 - SAG_FRAC); }
+    boolean isReady()   { return on && rpm >= targetRpm * (1 - READY_FRAC); }
+    boolean isSagging() { return rpm < targetRpm * (1 - SAG_FRAC); }
 
     void tune(boolean next, boolean up, boolean down) {
         if (next && !lastNext) selected = (selected + 1) % gains.length;
@@ -409,6 +411,8 @@ class Flywheel {
 
     void stop() { motor.setPower(0); }
 
+    void setTargetRpm(double r) { targetRpm = r; }
+    double getTargetRpm()     { return targetRpm; }
     double getRpm()           { return rpm; }
     double getPower()         { return power; }
     boolean isOn()            { return on; }

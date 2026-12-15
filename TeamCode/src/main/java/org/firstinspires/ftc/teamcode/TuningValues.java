@@ -25,17 +25,38 @@ final class TuningValues {
 
     // ================= Turret "PR" (Swyft servo in position mode, 320 deg) =================
     static final double TURRET_FORWARD_POS = 0.5;  // TUNE: servo number where the shooter points straight forward
-    static final double TURRET_MIN_DEG = -180.0;   // TUNE: cable limit to the right
-    static final double TURRET_MAX_DEG = 180.0;    // TUNE: cable limit to the left
-    static final double TURRET_DEG_PER_S = 200.0;  // MEASURE: Servo Tuner, Y jumps 0 -> 180 deg; 180 / seconds it took
-    static final double TURRET_SETTLE_S = 0.15;    // extra wait after the turret "arrives", before shooting
+    /** How far the turret may turn. Must be MORE than 180 both ways: the overlap behind the robot stops it from flipping a
+     *  full turn when the HIVE is straight behind. CHECK the cables reach this. The servo itself ends at 189.8. */
+    static final double TURRET_MIN_DEG = -188.0;
+    static final double TURRET_MAX_DEG = 188.0;
+    /** Top speed of the turret command, deg/s. Keep it below what the servo can really do. */
+    static final double TURRET_MAX_SPEED = 200.0;
+    /** How quickly the turret speeds up, brakes and reverses, deg/s per second. Gears skip -> lower. Too slow -> raise. */
+    static final double TURRET_MAX_ACCEL = 800.0;
+    static final double TURRET_SETTLE_S = 0.15;    // on target this long before shooting
     static final boolean TURRET_REVERSED = false;  // set true if +deg turns the turret RIGHT instead of left
     /** Auto-aim aims this far ahead (pose + speed x time), so the turret doesn't trail while driving (BWLL, 2026-12-09).
      *  Still lags while moving -> raise. Overshoots when the robot stops -> lower. */
     static final double AIM_LEAD_S = 0.15;
 
     // ================= Shooter flywheel "PS" =================
-    static final double SHOOTER_RPM = 3300;        // Eva 2026-12-10: a little higher than 3200
+    // Two speeds, picked from the distance (turret centre to the CELL's bottom lip). Eva 2026-12-15.
+    /** Normal speed: every distance up to FAR_SHOT_M, and also whenever odometry fails (distance unknown). */
+    static final double SHOOTER_RPM = 3420;
+    /** Speed for long shots, further than FAR_SHOT_M. Needs about 92% motor power: on a low battery it may not get
+     *  up to speed, and then the robot waits and doesn't shoot. */
+    static final double SHOOTER_RPM_FAR = 4100;
+    static final double FAR_SHOT_M = 2.0;
+    /** Coming back in, it only drops to SHOOTER_RPM below FAR_SHOT_M minus this, so odometry jitter right at 2.0 m
+     *  doesn't make the flywheel speed jump back and forth. */
+    static final double FAR_SHOT_MARGIN_M = 0.05;
+
+    /** Flywheel rpm for this distance. wasFar = whether the last loop used the far speed (for the margin above).
+     *  Example: 1.65 m -> 3420. 2.3 m -> 4100. Driving back in from 2.3 m, it stays 4100 until below 1.95 m. */
+    static double shooterRpm(double distanceM, boolean wasFar) {
+        boolean far = distanceM > (wasFar ? FAR_SHOT_M - FAR_SHOT_MARGIN_M : FAR_SHOT_M);
+        return far ? SHOOTER_RPM_FAR : SHOOTER_RPM;
+    }
     static final double SHOOTER_KF = 0.00048;      // was 0.00051 (old robot): new robot ran ~200 rpm too fast. Fine-tune in the Flywheel Tuner
     static final double SHOOTER_KP = 0.0005;
     static final double SHOOTER_KI = 0.0;

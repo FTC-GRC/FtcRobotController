@@ -17,7 +17,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
  *   D-pad left/right  pick servo (PH gate, PK kicker, PR turret)
  *   A                 enable the picked servo (it only moves after this)
  *   D-pad up/down     position +/- 0.01      bumpers  +/- 0.05
- *   Y                 PR only: jump 0 deg <-> +180 deg and time the move by eye (sets TURRET_DEG_PER_S)
+ *   Y                 PR only: jump 0 deg <-> +180 deg and time the move by eye (TURRET_MAX_SPEED must stay below this)
  *   B                 intake on/off (read the no-ball current, then feed a ball and see the jump)
  * Starts from the numbers in TuningValues.java. Type the positions you like back into TuningValues.
  */
