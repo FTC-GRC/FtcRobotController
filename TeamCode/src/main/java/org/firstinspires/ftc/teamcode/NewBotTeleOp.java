@@ -63,6 +63,7 @@ public class NewBotTeleOp extends OpMode {
         if (!startPoseSet) { drive.setStartPose(alliance); startPoseSet = true; }
         drive.start();
         pollen.start();
+        pollen.setFlywheelOn(true);    // flywheel spins the whole match; its target follows the distance (loop)
         pollen.setIntakeOn(true);      // intake is automatic from the start
         pollen.setAutoTransfer(true);
         turret.start();
@@ -98,8 +99,8 @@ public class NewBotTeleOp extends OpMode {
                 drive.getXIn() + drive.getVelXIn() * lead, drive.getYIn() + drive.getVelYIn() * lead,
                 drive.getHeadingRad() + drive.getTurnRateRad() * lead, drive.isPoseOk());
 
-        // Flywheel speed: 3420 rpm normally, 4100 rpm further than 2 m from the HIVE (TuningValues.shooterRpm).
-        // Set every loop, so it follows the robot while it drives. Uses the distance TurretServo just worked out for
+        // Flywheel speed: SHOOTER_RPM normally, SHOOTER_RPM_FAR further than 2 m from the HIVE (TuningValues.shooterRpm).
+        // Set every loop, also while driving (not only when stopped), so it is already at speed when you stop. Uses the distance TurretServo just worked out for
         // the chosen cell. Without odometry we don't know the distance, so use the normal speed.
         double rpm = drive.isPoseOk()
                 ? TuningValues.shooterRpm(turret.getLipDistanceM(), farShot) : TuningValues.SHOOTER_RPM;

@@ -70,6 +70,7 @@ class PollenSystem {
     final Flywheel flywheel;
 
     // Commands (set by TeleOp or Auto)
+    // flywheelOn: on the whole match (2026-12-15). The heavy coin flywheel needs 2-3 s from 0, so it never stops.
     private boolean intakeOn = false, flywheelOn = true, manualTransfer = false, autoTransferEnabled = true;
 
     // Intake state
@@ -338,7 +339,7 @@ class Flywheel {
     // from the distance to the HIVE. "ready", "sagging" and shot counting all compare against this number.
     private double targetRpm = TuningValues.SHOOTER_RPM;
     static final double CPR = 28;
-    static final double READY_FRAC = 0.03;     // within 3% of target = ready to shoot
+    static final double READY_FRAC = TuningValues.SHOOTER_READY_FRAC;   // within 2% of target (either way) = ready
     static final double SAG_FRAC = 0.08;       // more than 8% below target = pause the feed (volleys)
     static final double DIP_ARM_FRAC = 0.04;   // shot detection re-arms once back within 4%...
     static final double DIP_FRAC = 0.06;       // ...and a drop of more than 6% counts as one shot. TUNE on the robot.
@@ -375,7 +376,9 @@ class Flywheel {
                 integral = Range.clip(integral, -limit, limit);
             }
             double derivative = -(measured - lastMeasured) / dt;
-            power = Range.clip(gains[F] * target + gains[P] * error + gains[I] * integral + gains[D] * derivative, 0, 1);
+            // May go negative (down to -SHOOTER_MAX_BRAKE) so it can brake, not only coast down.
+            power = Range.clip(gains[F] * target + gains[P] * error + gains[I] * integral + gains[D] * derivative,
+                    -TuningValues.SHOOTER_MAX_BRAKE, 1);
         } else {
             power = 0;
             integral = 0;
@@ -398,8 +401,9 @@ class Flywheel {
     void resetLowest()     { lowestRpm = Double.POSITIVE_INFINITY; }
     double getLowestRpm()  { return lowestRpm; }
 
-    // Ready = at most 3% below target. Faster than target is fine (2026-12-10: it ran ~3400 for a 3200 target).
-    boolean isReady()   { return on && rpm >= targetRpm * (1 - READY_FRAC); }
+    // Ready = within 2% of target, above OR below (2026-12-15). Too fast now also waits: the controller can brake, so
+    // after a switch from the far to the normal speed it gets there quickly.
+    boolean isReady()   { return on && Math.abs(rpm - targetRpm) <= targetRpm * READY_FRAC; }
     boolean isSagging() { return rpm < targetRpm * (1 - SAG_FRAC); }
 
     void tune(boolean next, boolean up, boolean down) {

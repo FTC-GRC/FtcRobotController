@@ -41,26 +41,54 @@ final class TuningValues {
 
     // ================= Shooter flywheel "PS" =================
     // Two speeds, picked from the distance (turret centre to the CELL's bottom lip). Eva 2026-12-15.
-    /** Normal speed: every distance up to FAR_SHOT_M, and also whenever odometry fails (distance unknown). */
-    static final double SHOOTER_RPM = 3420;
+    /** Normal speed: every distance up to FAR_SHOT_M, and also whenever odometry fails (distance unknown).
+     *  2026-12-15: was 3420, but the logs showed the flywheel really ran ~3570 at that target (kF ~4% too high and a
+     *  weak kP). The shots were tuned at that REAL speed. Now that kP actually holds the target, the target is set to
+     *  the real speed, so the shots stay the same. Change it only if the shots need it. */
+    static final double SHOOTER_RPM = 3570;
     /** Speed for long shots, further than FAR_SHOT_M. Needs about 92% motor power: on a low battery it may not get
      *  up to speed, and then the robot waits and doesn't shoot. */
-    static final double SHOOTER_RPM_FAR = 4100;
+    static final double SHOOTER_RPM_FAR = 4100;   // CHECK: with the old weak kP it probably also ran a bit faster than
+                                                  // 4100. Not measured, so left as it was; re-check the long shot.
     static final double FAR_SHOT_M = 2.0;
     /** Coming back in, it only drops to SHOOTER_RPM below FAR_SHOT_M minus this, so odometry jitter right at 2.0 m
      *  doesn't make the flywheel speed jump back and forth. */
     static final double FAR_SHOT_MARGIN_M = 0.05;
 
     /** Flywheel rpm for this distance. wasFar = whether the last loop used the far speed (for the margin above).
-     *  Example: 1.65 m -> 3420. 2.3 m -> 4100. Driving back in from 2.3 m, it stays 4100 until below 1.95 m. */
+     *  Example: 1.65 m -> 3570. 2.3 m -> 4100. Driving back in from 2.3 m, it stays 4100 until below 1.95 m. */
     static double shooterRpm(double distanceM, boolean wasFar) {
         boolean far = distanceM > (wasFar ? FAR_SHOT_M - FAR_SHOT_MARGIN_M : FAR_SHOT_M);
         return far ? SHOOTER_RPM_FAR : SHOOTER_RPM;
     }
-    static final double SHOOTER_KF = 0.00048;      // was 0.00051 (old robot): new robot ran ~200 rpm too fast. Fine-tune in the Flywheel Tuner
-    static final double SHOOTER_KP = 0.0005;
+    // ---- Flywheel speed controller: power = kF x target + kP x error (speeds in encoder ticks/s, 28 per motor turn) ----
+    // kF does most of the work: it is the power the flywheel needs to hold a speed, per tick/s. kP only fixes what kF
+    // gets wrong (battery, friction). Power may go down to -SHOOTER_MAX_BRAKE, so the flywheel can slow down quickly
+    // too (going from the far to the normal speed, or an overshoot).
+    //
+    // HOW TO RE-TUNE kF (do it again once the heavy coin flywheel is fitted, on a charged battery):
+    //   1. "New Bot Flywheel Tuner": set kP to 0 (R1 picks the gain, D-pad down lowers it), flywheel on (A).
+    //   2. Wait until the rpm stops changing (the coin flywheel needs a few seconds), read rpm / target.
+    //   3. new kF = old kF x target / rpm. Example 2026-12-15: 3570 real for 3420 target -> 0.00048 x 3420/3570 = 0.00046.
+    //   4. Check it at the far speed too. If one kF can't hit both, note both values here.
+    //   5. Put kP back to SHOOTER_KP.
+    /** NOTE 2026-12-15: about 4% too high (3570 real for 3420 target). Left as is on purpose, because kP now corrects
+     *  most of it (about 1% left). Lower it to ~0.00046 at the next re-tune. */
+    static final double SHOOTER_KF = 0.00048;
+    /** Was 0.0005: far too weak, the flywheel ran 150 rpm (4%) fast. 0.002 = 4x the feedforward's own gain
+     *  (kP/kF ~ 4): fixes 4/5 of any kF error, and an rpm dip after a shot recovers ~5x faster than without kP.
+     *  Stable for the heavy coin flywheel too: more inertia makes this loop calmer, not shakier (it just spins up and
+     *  recovers more slowly, ~2-3 s from 0). If the rpm reading wobbles more than ~1% when nothing happens -> 0.0015.
+     *  Keep it below ~0.004 with today's light flywheel (loop delay makes it hunt). */
+    static final double SHOOTER_KP = 0.002;
+    /** Keep 0 for now: with a 2-3 s spin-up an integral piles up and makes the coin flywheel overshoot. */
     static final double SHOOTER_KI = 0.0;
     static final double SHOOTER_KD = 0.0;
+    /** Most negative power the controller may use to slow the flywheel down. Not -1: reversing a fast heavy wheel
+     *  hard gives big current spikes (brownouts). */
+    static final double SHOOTER_MAX_BRAKE = 0.3;
+    /** The gate only opens when the rpm is within this fraction of the target, above or below (0.02 = 2%). */
+    static final double SHOOTER_READY_FRAC = 0.02;
     /** false = a volley never waits for the rpm (Eva: all 4 out quickly). true = pause the feed when rpm sags 8%. */
     static final boolean VOLLEY_WAIT_FOR_RPM = false;
 
