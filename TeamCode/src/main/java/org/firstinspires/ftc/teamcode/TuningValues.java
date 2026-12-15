@@ -89,7 +89,7 @@ final class TuningValues {
     static final double SHOOTER_MAX_BRAKE = 0.3;
     /** The gate only opens when the rpm is within this fraction of the target, above or below (0.02 = 2%). */
     static final double SHOOTER_READY_FRAC = 0.02;
-    /** false = a volley never waits for the rpm (Eva: all 4 out quickly). true = pause the feed when rpm sags 8%. */
+    /** NOT USED any more (2026-12-15): once a volley starts, the rpm never pauses it. Kept so older code still compiles. */
     static final boolean VOLLEY_WAIT_FOR_RPM = false;
 
     // ================= Ball detection =================

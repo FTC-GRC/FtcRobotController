@@ -72,6 +72,7 @@ class PollenSystem {
     // Commands (set by TeleOp or Auto)
     // flywheelOn: on the whole match (2026-12-15). The heavy coin flywheel needs 2-3 s from 0, so it never stops.
     private boolean intakeOn = false, flywheelOn = true, manualTransfer = false, autoTransferEnabled = true;
+    private boolean forceShoot = false;
 
     // Intake state
     private double intakePower = 0, amps = 0, baselineAmps = 0, baselineSum = 0;
@@ -123,6 +124,8 @@ class PollenSystem {
     void setIntakeOn(boolean on)         { intakeOn = on; }
     void setFlywheelOn(boolean on)       { flywheelOn = on; }
     void setManualTransfer(boolean on)   { manualTransfer = on; }
+    /** Override (driver 2 R2): open the gate right away, without waiting for the rpm or the turret. */
+    void setForceShoot(boolean on)       { forceShoot = on; }
     /** Auto-transfer off = "simple mode": the transfer just runs whenever the intake pulls in (until full). */
     void setAutoTransfer(boolean on)     { autoTransferEnabled = on; }
     boolean isAutoTransfer()             { return autoTransferEnabled; }
@@ -256,7 +259,7 @@ class PollenSystem {
                 break;
             case WAIT_READY:   // gate still closed, normal transfer logic still runs
                 if (!held) { enter(Shot.IDLE); break; }
-                if (flywheel.isReady() && turretReady) {
+                if ((flywheel.isReady() && turretReady) || forceShoot) {
                     gate.setPosition(GATE_OPEN_POS);
                     flywheel.resetLowest();
                     enter(Shot.OPENING);
@@ -270,10 +273,9 @@ class PollenSystem {
             case FEEDING:
                 if (!held) { enter(Shot.CLEARING); break; }
                 if (shot) { noShotS = 0; afterKick = false; }
-                // Quick volleys: keep feeding, only pause if the flywheel sagged too far, resume once it's back.
-                if (!TuningValues.VOLLEY_WAIT_FOR_RPM) paused = false;
-                else if (flywheel.isSagging()) paused = true;
-                else if (flywheel.isReady()) paused = false;
+                // Once the volley has started, the rpm NEVER stops or pauses it (Eva 2026-12-15). The 2% check is only
+                // for opening the gate (WAIT_READY). Every shot dips the rpm; the feed keeps going regardless.
+                paused = false;
                 setShootTransfer(paused ? 0 : 1, paused ? "paused: flywheel recovering" : "shooting");
                 if (!paused) noShotS += dt;
                 if (afterKick && noShotS >= EMPTY_AFTER_KICK_S) { ballCount = 0; enter(Shot.EMPTY); break; }
