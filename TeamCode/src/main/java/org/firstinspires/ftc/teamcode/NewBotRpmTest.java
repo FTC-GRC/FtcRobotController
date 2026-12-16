@@ -99,6 +99,8 @@ public class NewBotRpmTest extends OpMode {
     private double sinceBallMaxRpm = 0, sinceBallMaxVolts = 0, sinceBallMaxAmps = 0;
     private boolean sinceBallKicked = false;
     private int lastShots = 0;
+    static final double TRACE_MIN_S = 3.0;   // trace at least this long after the gate opens (shows the recovery)
+    private boolean wasLogging = false;
 
     // ---- Results ----
     private final Map<Integer, int[]> perRpm = new TreeMap<>();   // rpm -> {in, short, long, volleys}
@@ -207,13 +209,17 @@ public class NewBotRpmTest extends OpMode {
             vVolts = battery.getVoltage();
             vFar = turret.isTargetFar();
         }
-        if (!volley && wasVolley && traceCsv != null) {
+        wasVolley = volley;
+        // The trace keeps going for at least TRACE_MIN_S after the gate opened, also after it closed, so the log shows
+        // how long the flywheel takes to get back to speed (and when the boost stops).
+        boolean logging = haveVolley && (volley || runTimer.seconds() - vT < TRACE_MIN_S);
+        if (!logging && wasLogging && traceCsv != null) {
             try { traceCsv.flush(); } catch (IOException e) { fileError = e.getMessage(); }
         }
-        wasVolley = volley;
+        wasLogging = logging;
 
-        // ---- Per ball: voltage and rpm around every detected shot (only while the gate is open) ----
-        if (volley && haveVolley) {
+        // ---- Per ball: voltage and rpm around every detected shot (gate open, plus the recovery after it) ----
+        if (logging) {
             double volts = battery.getVoltage(), rpmNow = pollen.flywheel.getRpm(), amps = pollen.flywheel.getCurrentAmps();
             if (pollen.getState() == PollenSystem.Shot.KICK_UP) sinceBallKicked = true;
             if (pollen.getShots() > lastShots) {          // a ball just went out
@@ -236,9 +242,10 @@ public class NewBotRpmTest extends OpMode {
             sinceBallMaxRpm = Math.max(sinceBallMaxRpm, rpmNow);
             sinceBallMaxVolts = Math.max(sinceBallMaxVolts, volts);
             sinceBallMaxAmps = Math.max(sinceBallMaxAmps, amps);
-            writeTrace(String.format(Locale.US, "%d,%.3f,%.0f,%.0f,%.2f,%.2f,%.1f,%d,%s,%.2f,%d", volleyNo, runTimer.seconds() - vT,
+            writeTrace(String.format(Locale.US, "%d,%.3f,%.0f,%.0f,%.2f,%.2f,%.1f,%d,%s,%.2f,%d,%.2f,%d", volleyNo, runTimer.seconds() - vT,
                     vTargetRpm, rpmNow, volts, amps, loopMs, pollen.getShots() - shotsAtStart, pollen.getState(),
-                    pollen.flywheel.getPower(), pollen.flywheel.isBoosting() ? 1 : 0));
+                    pollen.flywheel.getPower(), pollen.flywheel.isBoosting() ? 1 : 0, pollen.flywheel.getVolts(),
+                    pollen.getBallCount()));
         }
 
         // ---- Marking the 4 balls (gamepad 1 X / B / Y, L2 = clear) ----
@@ -340,7 +347,8 @@ public class NewBotRpmTest extends OpMode {
             csvName = file.getPath();
             csv = new BufferedWriter(new FileWriter(file));
             traceCsv = new BufferedWriter(new FileWriter(new File(dir, "rpm_" + stamp + "_trace.csv")), 1 << 16);
-            writeTrace("volley,t_after_gate_s,target_rpm,rpm,volts,amps,loop_ms,shots_counted,state,power,boost");
+            writeTrace("volley,t_after_gate_s,target_rpm,rpm,volts,amps,loop_ms,shots_counted,state,power,boost,volts_smoothed,balls_held");
+            writeSettings(new File(dir, "rpm_" + stamp + "_settings.txt"));
             ballCsv = new BufferedWriter(new FileWriter(new File(dir, "rpm_" + stamp + "_balls.csv")));
             writeBall("volley,ball,t_after_gate_s,distance_m,target_rpm,rpm_before,rpm_lowest,volts_before,volts_lowest,amps_peak,kicked,mark");
             write("volley,clock_time,t_s,alliance,cell,distance_m,x_in,y_in,heading_deg,target_rpm,rpm_at_gate_open,"
@@ -351,6 +359,22 @@ public class NewBotRpmTest extends OpMode {
             ballCsv = null;
             traceCsv = null;
         }
+    }
+
+    /** Which flywheel switches and numbers this run used, so each log can be matched to its settings later. */
+    private void writeSettings(File f) {
+        try (BufferedWriter w = new BufferedWriter(new FileWriter(f))) {
+            w.write(String.format(Locale.US,
+                    "FLYWHEEL_VOLTAGE_COMP=%b%nFLYWHEEL_STRONG_KP=%b%nFLYWHEEL_FEED_BOOST=%b%nSHOTS_BY_TIME=%b%n"
+                    + "KICK_AFTER_TIMED_VOLLEY=%b%nkF_used=%.6f%nSHOOTER_KF=%.6f%nSHOOTER_KF_12V=%.6f%nkP=%.6f%n"
+                    + "FEED_BOOST_FRAC=%.3f%nVOLLEY_FEED_S=%.2f%nVOLLEY_FEED_MAX_S=%.2f%nSHOOTER_MAX_BRAKE=%.2f%n"
+                    + "GATE_MOVE_S=%.2f%nbattery_at_start_v=%.2f%n",
+                    TuningValues.FLYWHEEL_VOLTAGE_COMP, TuningValues.FLYWHEEL_STRONG_KP, TuningValues.FLYWHEEL_FEED_BOOST,
+                    TuningValues.SHOTS_BY_TIME, TuningValues.KICK_AFTER_TIMED_VOLLEY, pollen.flywheel.getGain(Flywheel.F),
+                    TuningValues.SHOOTER_KF, TuningValues.SHOOTER_KF_12V, TuningValues.SHOOTER_KP,
+                    TuningValues.FEED_BOOST_FRAC, TuningValues.VOLLEY_FEED_S, TuningValues.VOLLEY_FEED_MAX_S,
+                    TuningValues.SHOOTER_MAX_BRAKE, TuningValues.GATE_MOVE_S, battery.getVoltage()));
+        } catch (IOException e) { fileError = e.getMessage(); }
     }
 
     /** One line, written to the file straight away, so nothing is lost if the robot is switched off. */
