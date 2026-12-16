@@ -23,7 +23,8 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
  * Shooting (hold the shoot button): wait until the flywheel is at speed and the turret has arrived, open the gate,
  *   run the transfer. Every shot makes the flywheel rpm dip; that dip is how shots are counted. Quick volleys: the
  *   gate stays open, the transfer only pauses if the rpm sagged too far. When no shot comes for NO_SHOT_KICK_S,
- *   the last ball is stuck below the feed wheels, so the kicker lifts it. On release: the kicker goes down first,
+ *   the last ball is stuck below the feed wheels, so the kicker lifts it. Once 4 shots are counted the robot is
+ *   empty, so there's nothing to kick and the kick is skipped (saves about a second per volley). On release: the kicker goes down first,
  *   the transfer runs backwards briefly (pulls any ball below the arm), and only then the gate closes.
  *
  * No gamepad in here, so the Autonomous can use the same class: call the setters and update().
@@ -58,6 +59,7 @@ class PollenSystem {
     // ---------------- Shooting ----------------
     static final double NO_SHOT_KICK_S = 0.7;         // transfer running this long without a shot -> kick
     static final double EMPTY_AFTER_KICK_S = 0.6;     // no shot this long after a kick -> robot is empty
+    private int shotsAtOpen = 0;                      // shots count when the gate opened (shots this volley = shots - this)
     static final double CLEAR_REVERSE_S = 0.15;       // on release: transfer backwards this long before closing
     static final double CLEAR_REVERSE_POWER = -0.5;
 
@@ -258,6 +260,8 @@ class PollenSystem {
                 if (flywheel.isReady() && turretReady) {
                     gate.setPosition(GATE_OPEN_POS);
                     flywheel.resetLowest();
+                    flywheel.resetShotDetect();
+                    shotsAtOpen = shots;
                     enter(Shot.OPENING);
                 }
                 break;
@@ -275,6 +279,7 @@ class PollenSystem {
                 else if (flywheel.isReady()) paused = false;
                 setShootTransfer(paused ? 0 : 1, paused ? "paused: flywheel recovering" : "shooting");
                 if (!paused) noShotS += dt;
+                if (shots - shotsAtOpen >= MAX_BALLS) { ballCount = 0; enter(Shot.EMPTY); break; }   // all 4 out: no kick needed
                 if (afterKick && noShotS >= EMPTY_AFTER_KICK_S) { ballCount = 0; enter(Shot.EMPTY); break; }
                 if (!afterKick && noShotS >= NO_SHOT_KICK_S) {
                     kicker.setPosition(KICK_UP_POS);
@@ -340,8 +345,14 @@ class Flywheel {
     static final double CPR = 28;
     static final double READY_FRAC = 0.03;     // within 3% of target = ready to shoot
     static final double SAG_FRAC = 0.08;       // more than 8% below target = pause the feed (volleys)
-    static final double DIP_ARM_FRAC = 0.04;   // shot detection re-arms once back within 4%...
-    static final double DIP_FRAC = 0.06;       // ...and a drop of more than 6% counts as one shot. TUNE on the robot.
+    // Shot detection. In a quick volley the 4 balls leave about 0.12 s apart and the flywheel never gets back to its
+    // target in between (first RPM test, 2026-12-15: the old "back within 4%, then 6% below" rule counted 1 shot instead
+    // of 4). So now each ball is its own dip: a fall of DIP_DROP_RPM from the highest rpm since the last ball counts as a
+    // shot, and the next ball can count once the rpm has climbed DIP_RISE_RPM back up from the bottom of that dip.
+    // Checked on the 5 recorded volleys: 4 shots in every one. The rpm reading comes in steps of about 43 rpm.
+    static final double DIP_DROP_RPM = 200;
+    static final double DIP_RISE_RPM = 150;
+    static final double DIP_REARM_S = 0.5;     // safety: stuck "in a dip" this long -> start looking for the next ball
 
     static final int F = 0, P = 1, I = 2, D = 3;
     static final String[] NAMES = {"kF", "kP", "kI", "kD"};
@@ -354,6 +365,7 @@ class Flywheel {
     private final DcMotorEx motor;
     private double integral = 0, lastMeasured = 0, power = 0, rpm = 0;
     private boolean on = false, dipArmed = false, shotEvent = false;
+    private double dipPeak = 0, dipValley = 0, dipTime = 0;
 
     Flywheel(HardwareMap hw) {
         motor = hw.get(DcMotorEx.class, "PS");
@@ -384,18 +396,26 @@ class Flywheel {
         lastMeasured = measured;
 
         // Shot = rpm falls from near target to clearly below it
-        if (!on) dipArmed = false;
-        else if (rpm >= targetRpm * (1 - DIP_ARM_FRAC)) dipArmed = true;
-        else if (dipArmed && rpm < targetRpm * (1 - DIP_FRAC)) { dipArmed = false; shotEvent = true; }
+        if (!on) { dipArmed = true; dipPeak = rpm; }
+        else if (dipArmed) {                        // waiting for the next ball: track the top, a big fall = a shot
+            dipPeak = Math.max(dipPeak, rpm);
+            if (dipPeak - rpm >= DIP_DROP_RPM) { dipArmed = false; dipValley = rpm; dipTime = 0; shotEvent = true; }
+        } else {                                    // inside a dip: track the bottom, re-arm once it climbs back up
+            dipValley = Math.min(dipValley, rpm);
+            dipTime += dt;
+            if (rpm - dipValley >= DIP_RISE_RPM || dipTime >= DIP_REARM_S) { dipArmed = true; dipPeak = rpm; }
+        }
         if (on) lowestRpm = Math.min(lowestRpm, rpm);
     }
 
     /** True once per detected shot. */
     boolean pollShot() { boolean s = shotEvent; shotEvent = false; return s; }
 
-    /** Lowest rpm since the gate last opened: shows how deep a real shot dips (to tune DIP_FRAC). */
+    /** Lowest rpm since the gate last opened: shows how deep a volley pulls the flywheel down. */
     private double lowestRpm = Double.NaN;
     void resetLowest()     { lowestRpm = Double.POSITIVE_INFINITY; }
+    /** Call when the gate opens: start looking for the first ball from the speed right now. */
+    void resetShotDetect() { dipArmed = true; dipPeak = rpm; }
     double getLowestRpm()  { return lowestRpm; }
 
     // Ready = at most 3% below target. Faster than target is fine (2026-12-10: it ran ~3400 for a 3200 target).
@@ -414,6 +434,8 @@ class Flywheel {
     void setTargetRpm(double r) { targetRpm = r; }
     double getTargetRpm()     { return targetRpm; }
     double getRpm()           { return rpm; }
+    /** Flywheel motor current in amps. Reads the hub each call, so only call it when you need it (RPM test). */
+    double getCurrentAmps()   { return motor.getCurrent(CurrentUnit.AMPS); }
     double getPower()         { return power; }
     boolean isOn()            { return on; }
     String getSelectedName()  { return NAMES[selected]; }

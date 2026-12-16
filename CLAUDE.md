@@ -85,6 +85,14 @@ Robot size: about 45 x 45 cm (17.7 in). The robot will have odometry pods.
 - Turret moves go through `TurretMotion`: speed and acceleration limits (`TURRET_MAX_SPEED`, `TURRET_MAX_ACCEL`) so the
   gears don't skip, and a +/-188 deg range so it doesn't flip a full turn when the HIVE is straight behind the robot.
 
+- `NewBotRpmTest.java` (TeleOp "New Bot RPM Test"): the match TeleOp with a fixed test rpm (G1 D-pad), G1 X/B/Y marks each of
+  the 4 balls IN / SHORT / LONG, one CSV row per volley in /sdcard/FIRST/rpm_tests/, plus a _balls.csv with one row per
+  ball (voltage, rpm, flywheel current, kicker used, mark; mark balls in order) and a _trace.csv with every loop
+  while the gate is open (rpm, volts, amps, loop time), to find balls the dip detection missed.
+
+- Shot counting (2026-12-15): each ball is its own rpm dip (200 rpm fall from the top, re-arm after 150 rpm climb),
+  because in a volley the flywheel never recovers between balls. Once 4 shots are counted the kick is skipped.
+
 ## Field geometry used for the auto (BIOBUZZ, from manual figures, +/- 1 in)
 Field is 144 x 144 in. Origin is the audience-left corner; x runs toward the blue wall, y away from the audience.
 Red alliance wall is x = 0; red side is columns A–C (x < 72).
