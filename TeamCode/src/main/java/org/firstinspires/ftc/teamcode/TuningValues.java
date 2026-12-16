@@ -61,6 +61,44 @@ final class TuningValues {
         boolean far = distanceM > (wasFar ? FAR_SHOT_M - FAR_SHOT_MARGIN_M : FAR_SHOT_M);
         return far ? SHOOTER_RPM_FAR : SHOOTER_RPM;
     }
+    // ================= Flywheel control switches (2026-12-16) =================
+    // All four OFF = exactly how the flywheel ran in the 16 Dec RPM test (kP 0.0005, no battery correction, gate opens
+    // at or above target, shots counted from rpm dips). Test the belt fix like that first, then switch these on ONE AT
+    // A TIME, so you can see what each one does. Suggested order: 1 -> 2 -> 3 -> 4.
+    /** 1. kF corrected for the battery: feedforward = SHOOTER_KF_12V x target x 12 / battery volts. A full battery
+     *  (13.9 V) then no longer makes the flywheel spin ~7% too fast before the first shot. */
+    static final boolean FLYWHEEL_VOLTAGE_COMP = false;
+    /** 2. Stronger kP (SHOOTER_KP_STRONG instead of SHOOTER_KP_OLD). It also brakes down to -SHOOTER_MAX_BRAKE, and the
+     *  gate then waits until the rpm is within 2% above OR below the target (not just "at or above"). */
+    static final boolean FLYWHEEL_STRONG_KP = false;
+    /** 3. Full power during a volley: from the moment the gate opens, whenever the rpm is more than FEED_BOOST_FRAC
+     *  below target, the motor gets 100%. Stays on after the gate closes until the rpm is back, ready for the next volley. */
+    static final boolean FLYWHEEL_FEED_BOOST = false;
+    /** 4. Count shots by time instead of by rpm dips. With the coin flywheel the 4 balls make ONE smooth dip, so the
+     *  dip counter sees 1 shot per volley. By time: VOLLEY_FEED_S after the feed starts, the volley is done (unless the
+     *  4th-ball sensor still sees a ball), then the kicker (if KICK_AFTER_TIMED_VOLLEY) and "empty". */
+    static final boolean SHOTS_BY_TIME = false;
+
+    /** Switch 1: kF for a 12.0 V battery. From the 16 Dec logs: holding a speed took 2.65-2.80 V per 1000 rpm at
+     *  12.1-13.9 V, which works out to ~0.00049. Re-tune: Flywheel Tuner with switch 1 ON, kP 0, steps below. */
+    static final double SHOOTER_KF_12V = 0.00049;
+    /** Switch 1: the battery reading is smoothed over this long, so the short dip while the motor pulls hard doesn't
+     *  make the feedforward jump. */
+    static final double VOLTAGE_SMOOTH_S = 0.3;
+    /** Switch 2 off: the kP that ran on 16 Dec. */
+    static final double SHOOTER_KP_OLD = 0.0005;
+    /** Switch 3: boost (100% power) while the rpm is more than this fraction below target (0.01 = 1%). Then the normal
+     *  kF + kP take over again. Overshoots after a volley -> 0.02. */
+    static final double FEED_BOOST_FRAC = 0.01;
+    /** Switch 4: seconds of feeding after which the volley counts as done. 16 Dec: balls leave 0.44-0.8 s after the
+     *  gate opens = 0.25-0.6 s after the feed starts (the gate takes GATE_MOVE_S). Balls left behind -> raise. */
+    static final double VOLLEY_FEED_S = 0.8;
+    /** Switch 4: if the 4th-ball sensor still sees a ball after VOLLEY_FEED_S, keep feeding up to this long. */
+    static final double VOLLEY_FEED_MAX_S = 1.5;
+    /** Switch 4: kick once after the timed volley. The 15/16 Dec tests showed the kicker never pushed a ball (all 4
+     *  were already out), so false saves ~0.9 s per volley. Keep true until you've seen it isn't needed. */
+    static final boolean KICK_AFTER_TIMED_VOLLEY = true;
+
     // ---- Flywheel speed controller: power = kF x target + kP x error (speeds in encoder ticks/s, 28 per motor turn) ----
     // kF does most of the work: it is the power the flywheel needs to hold a speed, per tick/s. kP only fixes what kF
     // gets wrong (battery, friction). Power may go down to -SHOOTER_MAX_BRAKE, so the flywheel can slow down quickly
@@ -80,7 +118,9 @@ final class TuningValues {
      *  Stable for the heavy coin flywheel too: more inertia makes this loop calmer, not shakier (it just spins up and
      *  recovers more slowly, ~2-3 s from 0). If the rpm reading wobbles more than ~1% when nothing happens -> 0.0015.
      *  Keep it below ~0.004 with today's light flywheel (loop delay makes it hunt). */
-    static final double SHOOTER_KP = 0.002;
+    static final double SHOOTER_KP_STRONG = 0.002;   // switch 2 on. NOTE: never ran on the robot before 16 Dec's code
+    /** The kP actually used (picked by switch 2). */
+    static final double SHOOTER_KP = FLYWHEEL_STRONG_KP ? SHOOTER_KP_STRONG : SHOOTER_KP_OLD;
     /** Keep 0 for now: with a 2-3 s spin-up an integral piles up and makes the coin flywheel overshoot. */
     static final double SHOOTER_KI = 0.0;
     static final double SHOOTER_KD = 0.0;

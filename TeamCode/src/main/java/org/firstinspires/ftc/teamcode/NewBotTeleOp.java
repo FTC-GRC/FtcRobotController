@@ -138,7 +138,7 @@ public class NewBotTeleOp extends OpMode {
         telemetry.addLine(String.format("4th-ball sensor PD %.0f mm (ball 4 = under %.0f mm)",
                 pollen.getDistMm(), PollenSystem.FULL_DISTANCE_MM));
         telemetry.addLine(String.format("Flywheel %.0f / %.0f rpm for %.2f m  %s", f.getRpm(), f.getTargetRpm(), turret.getLipDistanceM(),
-                f.isReady() ? "READY" : "spinning up"));
+                f.isReady() ? "READY" : (f.isBoosting() ? "BOOST" : "spinning up")));
         telemetry.addLine("Turret " + (turret.isReady() ? "on target" : "moving")
                 + String.format("  at %.0f°, aim %.0f° (trim %+.1f°)", turret.getCmdDeg(), turret.getAimDeg(), turret.getTrimDeg()));
         telemetry.addLine(shoot ? (gamepad2.right_trigger > 0.5 ? "OVERRIDE SHOOTING: " : "SHOOTING: ") + pollen.getState() : "Shooter idle");

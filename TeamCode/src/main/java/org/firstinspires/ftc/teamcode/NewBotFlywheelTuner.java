@@ -37,6 +37,8 @@ public class NewBotFlywheelTuner extends OpMode {
         telemetry.addData("Flywheel", on ? "ON (A = off)" : "off (A = on)");
         telemetry.addData("rpm / target", "%.0f / %.0f", flywheel.getRpm(), flywheel.getTargetRpm());
         telemetry.addData("Motor power", "%.2f", flywheel.getPower());
+        telemetry.addData("Battery comp", TuningValues.FLYWHEEL_VOLTAGE_COMP
+                ? String.format("ON, %.2f V (kF below is the kF at 12 V)", flywheel.getVolts()) : "off");
         telemetry.addData("Picked (R1)", flywheel.getSelectedName());
         telemetry.addData("Gains", "kF %.6f  kP %.6f  kI %.6f  kD %.6f",
                 flywheel.getGain(Flywheel.F), flywheel.getGain(Flywheel.P),

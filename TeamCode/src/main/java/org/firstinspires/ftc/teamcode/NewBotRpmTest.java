@@ -236,8 +236,9 @@ public class NewBotRpmTest extends OpMode {
             sinceBallMaxRpm = Math.max(sinceBallMaxRpm, rpmNow);
             sinceBallMaxVolts = Math.max(sinceBallMaxVolts, volts);
             sinceBallMaxAmps = Math.max(sinceBallMaxAmps, amps);
-            writeTrace(String.format(Locale.US, "%d,%.3f,%.0f,%.0f,%.2f,%.2f,%.1f,%d,%s", volleyNo, runTimer.seconds() - vT,
-                    vTargetRpm, rpmNow, volts, amps, loopMs, pollen.getShots() - shotsAtStart, pollen.getState()));
+            writeTrace(String.format(Locale.US, "%d,%.3f,%.0f,%.0f,%.2f,%.2f,%.1f,%d,%s,%.2f,%d", volleyNo, runTimer.seconds() - vT,
+                    vTargetRpm, rpmNow, volts, amps, loopMs, pollen.getShots() - shotsAtStart, pollen.getState(),
+                    pollen.flywheel.getPower(), pollen.flywheel.isBoosting() ? 1 : 0));
         }
 
         // ---- Marking the 4 balls (gamepad 1 X / B / Y, L2 = clear) ----
@@ -292,11 +293,17 @@ public class NewBotRpmTest extends OpMode {
         gamepad1.rumble(400);
     }
 
+    private static String onOff(boolean b) { return b ? "ON" : "off"; }
+
     private void showTelemetry() {
         Flywheel f = pollen.flywheel;
         telemetry.addLine(String.format(Locale.US, "TEST RPM %.0f   (D-pad up/down ±25, right/left ±100)", testRpm));
         telemetry.addLine(String.format(Locale.US, "Flywheel %.0f rpm %s · battery %.1f V", f.getRpm(),
                 f.isReady() ? "READY" : "spinning up", battery.getVoltage()));
+        telemetry.addLine(String.format(Locale.US, "Power %.2f%s · switches: volt comp %s, strong kP %s, boost %s, shots by %s",
+                f.getPower(), f.isBoosting() ? " BOOST" : "", onOff(TuningValues.FLYWHEEL_VOLTAGE_COMP),
+                onOff(TuningValues.FLYWHEEL_STRONG_KP), onOff(TuningValues.FLYWHEEL_FEED_BOOST),
+                TuningValues.SHOTS_BY_TIME ? "time" : "rpm dip"));
         telemetry.addLine(String.format(Locale.US, "Loop %.0f ms (average %.0f ms)", loopMs, loopMsAvg));
         telemetry.addLine(String.format(Locale.US, "Distance to the %s cell: %.2f m   (match code would use %.0f rpm)",
                 turret.isTargetFar() ? "far" : "audience", turret.getLipDistanceM(),
@@ -333,7 +340,7 @@ public class NewBotRpmTest extends OpMode {
             csvName = file.getPath();
             csv = new BufferedWriter(new FileWriter(file));
             traceCsv = new BufferedWriter(new FileWriter(new File(dir, "rpm_" + stamp + "_trace.csv")), 1 << 16);
-            writeTrace("volley,t_after_gate_s,target_rpm,rpm,volts,amps,loop_ms,shots_counted,state");
+            writeTrace("volley,t_after_gate_s,target_rpm,rpm,volts,amps,loop_ms,shots_counted,state,power,boost");
             ballCsv = new BufferedWriter(new FileWriter(new File(dir, "rpm_" + stamp + "_balls.csv")));
             writeBall("volley,ball,t_after_gate_s,distance_m,target_rpm,rpm_before,rpm_lowest,volts_before,volts_lowest,amps_peak,kicked,mark");
             write("volley,clock_time,t_s,alliance,cell,distance_m,x_in,y_in,heading_deg,target_rpm,rpm_at_gate_open,"

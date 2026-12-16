@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.DistanceSensor;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.PwmControl;
 import com.qualcomm.robotcore.hardware.ServoImplEx;
+import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
@@ -146,8 +147,10 @@ class PollenSystem {
         loopTimer.reset();
         if (!started) return;
 
+        flywheel.setVolley(isVolley());
         flywheel.update(flywheelOn || state != Shot.IDLE, dt);
         boolean shot = flywheel.pollShot();
+        if (TuningValues.SHOTS_BY_TIME) shot = false;   // switch 4: the rpm dip doesn't count shots, the feed time does
         boolean shooting = state == Shot.FEEDING || state == Shot.KICK_UP || state == Shot.KICK_DOWN || state == Shot.EMPTY;
         if (shot && shooting) {
             shots++;
@@ -276,6 +279,7 @@ class PollenSystem {
                 break;
             case FEEDING:
                 if (!held) { enter(Shot.CLEARING); break; }
+                if (TuningValues.SHOTS_BY_TIME) { setShootTransfer(1, "shooting (timed)"); feedTimed(t); break; }
                 if (shot) { noShotS = 0; afterKick = false; }
                 // Once the volley has started, the rpm NEVER stops or pauses it (Eva 2026-12-15). The 2% check is only
                 // for opening the gate (WAIT_READY). Every shot dips the rpm; the feed keeps going regardless.
@@ -313,6 +317,29 @@ class PollenSystem {
                 setShootTransfer(0, "gate closing");
                 if (t >= GATE_MOVE_S) enter(Shot.IDLE);
                 break;
+        }
+    }
+
+    /**
+     * Switch 4 (SHOTS_BY_TIME): the volley is done VOLLEY_FEED_S after the feed started, unless the 4th-ball sensor still
+     * sees a ball (then up to VOLLEY_FEED_MAX_S). Every ball the robot thought it held counts as shot. Then one kick
+     * (if KICK_AFTER_TIMED_VOLLEY), and after the kick EMPTY_AFTER_KICK_S more feeding before "empty".
+     * @param t seconds since FEEDING started
+     */
+    private void feedTimed(double t) {
+        if (afterKick) {
+            if (t >= EMPTY_AFTER_KICK_S) enter(Shot.EMPTY);
+            return;
+        }
+        boolean done = t >= TuningValues.VOLLEY_FEED_MAX_S || (t >= TuningValues.VOLLEY_FEED_S && !seen);
+        if (!done) return;
+        shots += ballCount;
+        ballCount = 0;
+        if (TuningValues.KICK_AFTER_TIMED_VOLLEY) {
+            kicker.setPosition(KICK_UP_POS);
+            enter(Shot.KICK_UP);
+        } else {
+            enter(Shot.EMPTY);
         }
     }
 
@@ -360,7 +387,9 @@ class Flywheel {
     static final int F = 0, P = 1, I = 2, D = 3;
     static final String[] NAMES = {"kF", "kP", "kI", "kD"};
     static final double[] STEPS = {0.00001, 0.0001, 0.000001, 0.00001};
-    private final double[] gains = {TuningValues.SHOOTER_KF, TuningValues.SHOOTER_KP,
+    // kF: with the battery correction (switch 1) it is the kF for a 12.0 V battery.
+    private final double[] gains = {TuningValues.FLYWHEEL_VOLTAGE_COMP ? TuningValues.SHOOTER_KF_12V : TuningValues.SHOOTER_KF,
+            TuningValues.SHOOTER_KP,
             TuningValues.SHOOTER_KI, TuningValues.SHOOTER_KD};
     private int selected = F;
     private boolean lastNext = false, lastUp = false, lastDown = false;
@@ -369,19 +398,42 @@ class Flywheel {
     private double integral = 0, lastMeasured = 0, power = 0, rpm = 0;
     private boolean on = false, dipArmed = false, shotEvent = false;
     private double dipPeak = 0, dipValley = 0, dipTime = 0;
+    // Battery (switch 1) and full-power boost (switch 3)
+    private final VoltageSensor battery;
+    private double volts = 12.0;
+    private boolean voltsValid = false, boostWindow = false, boosting = false;
 
     Flywheel(HardwareMap hw) {
+        battery = hw.voltageSensor.iterator().next();
         motor = hw.get(DcMotorEx.class, "PS");
         motor.setDirection(DcMotorSimple.Direction.REVERSE);
         motor.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         motor.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);   // our own loop sets the power
     }
 
+    private boolean volley = false;
+    /** PollenSystem tells the flywheel when the gate is open (for the full-power boost, switch 3). */
+    void setVolley(boolean v) { volley = v; }
+
     void update(boolean wantOn, double dt) {
         on = wantOn;
         double measured = motor.getVelocity();
         rpm = measured * 60.0 / CPR;
         double target = targetRpm * CPR / 60.0;
+        double ffScale = 1.0;
+        if (TuningValues.FLYWHEEL_VOLTAGE_COMP) {
+            double v = battery.getVoltage();
+            if (v > 7) {   // 0 or nonsense when the hub can't read it: then keep the last good value
+                if (!voltsValid) { volts = v; voltsValid = true; }
+                else volts += (v - volts) * Math.min(1, dt / TuningValues.VOLTAGE_SMOOTH_S);
+            }
+            ffScale = 12.0 / Range.clip(volts, 9, 15);
+        }
+        // Boost window: opens with the gate, ends once the gate is closed AND the rpm is back near target.
+        double boostBelow = targetRpm * (1 - TuningValues.FEED_BOOST_FRAC);
+        if (!volley && boostWindow && rpm >= boostBelow) boostWindow = false;
+        if (volley) boostWindow = true;
+        boosting = TuningValues.FLYWHEEL_FEED_BOOST && on && boostWindow && rpm < boostBelow;
         if (on) {
             double error = target - measured;
             integral += error * dt;
@@ -390,9 +442,12 @@ class Flywheel {
                 integral = Range.clip(integral, -limit, limit);
             }
             double derivative = -(measured - lastMeasured) / dt;
-            // May go negative (down to -SHOOTER_MAX_BRAKE) so it can brake, not only coast down.
-            power = Range.clip(gains[F] * target + gains[P] * error + gains[I] * integral + gains[D] * derivative,
-                    -TuningValues.SHOOTER_MAX_BRAKE, 1);
+            // With the strong kP (switch 2) it may go negative (down to -SHOOTER_MAX_BRAKE) so it can brake, not only
+            // coast down. The old controller (16 Dec) never went below 0.
+            double minPower = TuningValues.FLYWHEEL_STRONG_KP ? -TuningValues.SHOOTER_MAX_BRAKE : 0;
+            power = boosting ? 1.0
+                    : Range.clip(gains[F] * ffScale * target + gains[P] * error + gains[I] * integral + gains[D] * derivative,
+                    minPower, 1);
         } else {
             power = 0;
             integral = 0;
@@ -425,7 +480,14 @@ class Flywheel {
 
     // Ready = within 2% of target, above OR below (2026-12-15). Too fast now also waits: the controller can brake, so
     // after a switch from the far to the normal speed it gets there quickly.
-    boolean isReady()   { return on && Math.abs(rpm - targetRpm) <= targetRpm * READY_FRAC; }
+    // Old controller (switch 2 off, as on 16 Dec): ready = at most 3% below target, no upper limit, because the weak kP
+    // couldn't pull an overspeed down and the gate would never open on a full battery.
+    boolean isReady()   {
+        if (!on) return false;
+        if (!TuningValues.FLYWHEEL_STRONG_KP) return rpm >= targetRpm * (1 - OLD_READY_FRAC);
+        return Math.abs(rpm - targetRpm) <= targetRpm * READY_FRAC;
+    }
+    static final double OLD_READY_FRAC = 0.03;
     boolean isSagging() { return rpm < targetRpm * (1 - SAG_FRAC); }
 
     void tune(boolean next, boolean up, boolean down) {
@@ -443,6 +505,9 @@ class Flywheel {
     /** Flywheel motor current in amps. Reads the hub each call, so only call it when you need it (RPM test). */
     double getCurrentAmps()   { return motor.getCurrent(CurrentUnit.AMPS); }
     double getPower()         { return power; }
+    /** Smoothed battery voltage the feedforward uses (only read with switch 1 on; else 12.0). */
+    double getVolts()         { return volts; }
+    boolean isBoosting()      { return boosting; }
     boolean isOn()            { return on; }
     String getSelectedName()  { return NAMES[selected]; }
     double getGain(int i)     { return gains[i]; }
