@@ -366,11 +366,11 @@ public class NewBotRpmTest extends OpMode {
         try (BufferedWriter w = new BufferedWriter(new FileWriter(f))) {
             w.write(String.format(Locale.US,
                     "FLYWHEEL_VOLTAGE_COMP=%b%nFLYWHEEL_STRONG_KP=%b%nFLYWHEEL_FEED_BOOST=%b%nSHOTS_BY_TIME=%b%n"
-                    + "KICK_AFTER_TIMED_VOLLEY=%b%nkF_used=%.6f%nSHOOTER_KF=%.6f%nSHOOTER_KF_12V=%.6f%nkP=%.6f%n"
+                    + "KICK_AFTER_TIMED_VOLLEY=%b%nINTAKE_WHILE_SHOOTING=%b%nkF_used=%.6f%nSHOOTER_KF=%.6f%nSHOOTER_KF_12V=%.6f%nkP=%.6f%n"
                     + "FEED_BOOST_FRAC=%.3f%nVOLLEY_FEED_S=%.2f%nVOLLEY_FEED_MAX_S=%.2f%nSHOOTER_MAX_BRAKE=%.2f%n"
                     + "GATE_MOVE_S=%.2f%nbattery_at_start_v=%.2f%n",
                     TuningValues.FLYWHEEL_VOLTAGE_COMP, TuningValues.FLYWHEEL_STRONG_KP, TuningValues.FLYWHEEL_FEED_BOOST,
-                    TuningValues.SHOTS_BY_TIME, TuningValues.KICK_AFTER_TIMED_VOLLEY, pollen.flywheel.getGain(Flywheel.F),
+                    TuningValues.SHOTS_BY_TIME, TuningValues.KICK_AFTER_TIMED_VOLLEY, TuningValues.INTAKE_WHILE_SHOOTING, pollen.flywheel.getGain(Flywheel.F),
                     TuningValues.SHOOTER_KF, TuningValues.SHOOTER_KF_12V, TuningValues.SHOOTER_KP,
                     TuningValues.FEED_BOOST_FRAC, TuningValues.VOLLEY_FEED_S, TuningValues.VOLLEY_FEED_MAX_S,
                     TuningValues.SHOOTER_MAX_BRAKE, TuningValues.GATE_MOVE_S, battery.getVoltage()));

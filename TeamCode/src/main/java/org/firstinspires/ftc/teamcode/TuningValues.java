@@ -41,11 +41,11 @@ final class TuningValues {
 
     // ================= Shooter flywheel "PS" =================
     // Two speeds, picked from the distance (turret centre to the CELL's bottom lip). Eva 2026-12-15.
-    /** Normal speed: every distance up to FAR_SHOT_M, and also whenever odometry fails (distance unknown).
-     *  2026-12-15: was 3420, but the logs showed the flywheel really ran ~3570 at that target (kF ~4% too high and a
-     *  weak kP). The shots were tuned at that REAL speed. Now that kP actually holds the target, the target is set to
-     *  the real speed, so the shots stay the same. Change it only if the shots need it. */
-    static final double SHOOTER_RPM = 3570;
+    /** Normal speed: every distance up to FAR_SHOT_M, and also whenever odometry fails (distance unknown). The New Bot
+     *  RPM Test also starts here. 2026-12-16 (Eva): set so the flywheel STARTS a volley where the two perfect 4/4 videos
+     *  started: 3000 rpm (IMG_0674) and 2957 rpm (IMG_0681, volley 3), both from one spot. Without switches 1/2 the old
+     *  control runs ~130 rpm above its target, so the target is lower then. Balls go long with 3 or 4 on -> lower it. */
+    static final double SHOOTER_RPM = (TuningValues.FLYWHEEL_VOLTAGE_COMP || TuningValues.FLYWHEEL_STRONG_KP) ? 2970 : 2870;
     /** Speed for long shots, further than FAR_SHOT_M. Needs about 92% motor power: on a low battery it may not get
      *  up to speed, and then the robot waits and doesn't shoot. */
     static final double SHOOTER_RPM_FAR = 4100;   // CHECK: with the old weak kP it probably also ran a bit faster than
@@ -62,7 +62,7 @@ final class TuningValues {
         return far ? SHOOTER_RPM_FAR : SHOOTER_RPM;
     }
     // ================= Flywheel control switches (2026-12-16) =================
-    // All four OFF = exactly how the flywheel ran in the 16 Dec RPM test (kP 0.0005, no battery correction, gate opens
+    // Switches 1-4 OFF = exactly how the flywheel ran in the 16 Dec RPM test (kP 0.0005, no battery correction, gate opens
     // at or above target, shots counted from rpm dips). Test the belt fix like that first, then switch these on ONE AT
     // A TIME, so you can see what each one does. Suggested order: 1 -> 2 -> 3 -> 4.
     /** 1. kF corrected for the battery: feedforward = SHOOTER_KF_12V x target x 12 / battery volts. A full battery
@@ -78,6 +78,9 @@ final class TuningValues {
      *  dip counter sees 1 shot per volley. By time: VOLLEY_FEED_S after the feed starts, the volley is done (unless the
      *  4th-ball sensor still sees a ball), then the kicker (if KICK_AFTER_TIMED_VOLLEY) and "empty". */
     static final boolean SHOTS_BY_TIME = false;
+    /** 5. Intake keeps running while shooting (Eva 2026-12-16; before, it paused). A full robot still reverses the
+     *  intake until ball 4 has moved past the sensor, so it never takes a 5th ball. false = pause while shooting. */
+    static final boolean INTAKE_WHILE_SHOOTING = true;
 
     /** Switch 1: kF for a 12.0 V battery. From the 16 Dec logs: holding a speed took 2.65-2.80 V per 1000 rpm at
      *  12.1-13.9 V, which works out to ~0.00049. Re-tune: Flywheel Tuner with switch 1 ON, kP 0, steps below. */

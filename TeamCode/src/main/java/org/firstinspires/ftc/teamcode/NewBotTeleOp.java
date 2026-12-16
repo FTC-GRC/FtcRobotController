@@ -7,7 +7,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 /**
  * Match TeleOp for the NEW robot. Control layout agreed with Eva on 2026-12-09.
- * Everything runs by itself: intake (on from START, reverses at 4 balls, pauses while shooting), auto-transfer,
+ * Everything runs by itself: intake (on from START, reverses at 4 balls, keeps running while shooting), auto-transfer,
  * gate arm, kicker, flywheel and auto-aim. All tuning numbers are in TuningValues.java.
  * The robot's side of the field decides which cell it aims at; its distance to that cell sets the flywheel rpm.
  *

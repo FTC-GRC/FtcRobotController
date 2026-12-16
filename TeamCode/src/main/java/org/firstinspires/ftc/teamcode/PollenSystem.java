@@ -181,7 +181,7 @@ class PollenSystem {
         double want;
         if (reverseHeld)                         want = -1.0;
         else if (!intakeOn)                      want = 0.0;
-        else if (isVolley())                     want = 0.0;                    // paused while shooting (Eva 2026-12-09)
+        else if (isVolley() && !TuningValues.INTAKE_WHILE_SHOOTING) want = 0.0;  // switch 5 off: paused while shooting
         else if (full)                           want = INTAKE_REVERSE_POWER;   // never take a 5th ball
         else                                     want = 1.0;
         if (want != intakePower) {
@@ -253,7 +253,7 @@ class PollenSystem {
     // ---------------- Shooting ----------------
     private void enter(Shot s) { state = s; stateTimer.reset(); }
 
-    /** From the gate opening until it has closed again: the intake pauses. */
+    /** From the gate opening until it has closed again. */
     boolean isVolley() { return state.ordinal() >= Shot.OPENING.ordinal(); }
 
     private void updateShooting(double dt, boolean held, boolean turretReady, boolean shot, boolean newBall) {
@@ -307,7 +307,11 @@ class PollenSystem {
             case EMPTY:
                 setShootTransfer(0, "empty (gate open until release)");
                 if (!held) { enter(Shot.CLEARING); break; }
-                if (newBall || seen) { enter(Shot.FEEDING); noShotS = 0; afterKick = false; }   // new ball came in
+                if (newBall || seen) {   // new ball came in
+                    // With the intake on while shooting, count this as a new round, or the "4 shots" rule ends it at once
+                    if (TuningValues.INTAKE_WHILE_SHOOTING) shotsAtOpen = shots;
+                    enter(Shot.FEEDING); noShotS = 0; afterKick = false;
+                }
                 break;
             case CLEARING:     // pull any ball back below the arm before it closes
                 setShootTransfer(CLEAR_REVERSE_POWER, "clearing the gate");
