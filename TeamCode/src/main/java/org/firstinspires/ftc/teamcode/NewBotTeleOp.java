@@ -19,6 +19,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
  *   L1 (hold)    spit out (intake backwards)    A            auto-transfer on/off (starts ON)
  *   A            reset field heading            B (hold)     transfer backwards (clear a jam)
  *   Back/Share   field / robot relative         Back/Share   re-localize: press with the robot on the start spot
+ *                                               R2 (hold)    OVERRIDE: shoot NOW, no waiting for rpm or turret
  */
 @TeleOp(name = "New Bot", group = "At")
 public class NewBotTeleOp extends OpMode {
@@ -63,6 +64,7 @@ public class NewBotTeleOp extends OpMode {
         if (!startPoseSet) { drive.setStartPose(alliance); startPoseSet = true; }
         drive.start();
         pollen.start();
+        pollen.setFlywheelOn(true);    // flywheel spins the whole match; its target follows the distance (loop)
         pollen.setIntakeOn(true);      // intake is automatic from the start
         pollen.setAutoTransfer(true);
         turret.start();
@@ -76,7 +78,9 @@ public class NewBotTeleOp extends OpMode {
         // ---- Driver 1 ----
         if (gamepad1.right_bumper && !last1R1) pollen.setIntakeOn(!pollen.isIntakeOn());
         last1R1 = gamepad1.right_bumper;
-        boolean shoot = gamepad1.right_trigger > 0.5;
+        // Driver 2 R2 = override: shoots right away, skipping the rpm (2%) and turret-ready checks (Eva 2026-12-15)
+        boolean override = gamepad2.right_trigger > 0.5;
+        boolean shoot = gamepad1.right_trigger > 0.5 || override;
         boolean spitOut = gamepad1.left_bumper;
 
         // ---- Driver 2 ----
@@ -98,13 +102,14 @@ public class NewBotTeleOp extends OpMode {
                 drive.getXIn() + drive.getVelXIn() * lead, drive.getYIn() + drive.getVelYIn() * lead,
                 drive.getHeadingRad() + drive.getTurnRateRad() * lead, drive.isPoseOk());
 
-        // Flywheel speed: 3420 rpm normally, 4100 rpm further than 2 m from the HIVE (TuningValues.shooterRpm).
-        // Set every loop, so it follows the robot while it drives. Uses the distance TurretServo just worked out for
+        // Flywheel speed: SHOOTER_RPM normally, SHOOTER_RPM_FAR further than 2 m from the HIVE (TuningValues.shooterRpm).
+        // Set every loop, also while driving (not only when stopped), so it is already at speed when you stop. Uses the distance TurretServo just worked out for
         // the chosen cell. Without odometry we don't know the distance, so use the normal speed.
         double rpm = drive.isPoseOk()
                 ? TuningValues.shooterRpm(turret.getLipDistanceM(), farShot) : TuningValues.SHOOTER_RPM;
         farShot = rpm == TuningValues.SHOOTER_RPM_FAR;
         pollen.flywheel.setTargetRpm(rpm);
+        pollen.setForceShoot(override);
         pollen.update(shoot, turret.isReady(), spitOut, gamepad2.b);
 
         showTelemetry(shoot);
@@ -136,7 +141,7 @@ public class NewBotTeleOp extends OpMode {
                 f.isReady() ? "READY" : "spinning up"));
         telemetry.addLine("Turret " + (turret.isReady() ? "on target" : "moving")
                 + String.format("  at %.0f°, aim %.0f° (trim %+.1f°)", turret.getCmdDeg(), turret.getAimDeg(), turret.getTrimDeg()));
-        telemetry.addLine(shoot ? "SHOOTING: " + pollen.getState() : "Shooter idle");
+        telemetry.addLine(shoot ? (gamepad2.right_trigger > 0.5 ? "OVERRIDE SHOOTING: " : "SHOOTING: ") + pollen.getState() : "Shooter idle");
         telemetry.addLine(String.format("Pose x %.1f  y %.1f  h %.0f°", drive.getXIn(), drive.getYIn(),
                 Math.toDegrees(drive.getHeadingRad())));
 

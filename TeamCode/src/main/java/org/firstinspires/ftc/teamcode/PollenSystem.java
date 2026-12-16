@@ -72,7 +72,9 @@ class PollenSystem {
     final Flywheel flywheel;
 
     // Commands (set by TeleOp or Auto)
+    // flywheelOn: on the whole match (2026-12-15). The heavy coin flywheel needs 2-3 s from 0, so it never stops.
     private boolean intakeOn = false, flywheelOn = true, manualTransfer = false, autoTransferEnabled = true;
+    private boolean forceShoot = false;
 
     // Intake state
     private double intakePower = 0, amps = 0, baselineAmps = 0, baselineSum = 0;
@@ -124,6 +126,8 @@ class PollenSystem {
     void setIntakeOn(boolean on)         { intakeOn = on; }
     void setFlywheelOn(boolean on)       { flywheelOn = on; }
     void setManualTransfer(boolean on)   { manualTransfer = on; }
+    /** Override (driver 2 R2): open the gate right away, without waiting for the rpm or the turret. */
+    void setForceShoot(boolean on)       { forceShoot = on; }
     /** Auto-transfer off = "simple mode": the transfer just runs whenever the intake pulls in (until full). */
     void setAutoTransfer(boolean on)     { autoTransferEnabled = on; }
     boolean isAutoTransfer()             { return autoTransferEnabled; }
@@ -257,7 +261,7 @@ class PollenSystem {
                 break;
             case WAIT_READY:   // gate still closed, normal transfer logic still runs
                 if (!held) { enter(Shot.IDLE); break; }
-                if (flywheel.isReady() && turretReady) {
+                if ((flywheel.isReady() && turretReady) || forceShoot) {
                     gate.setPosition(GATE_OPEN_POS);
                     flywheel.resetLowest();
                     flywheel.resetShotDetect();
@@ -273,10 +277,9 @@ class PollenSystem {
             case FEEDING:
                 if (!held) { enter(Shot.CLEARING); break; }
                 if (shot) { noShotS = 0; afterKick = false; }
-                // Quick volleys: keep feeding, only pause if the flywheel sagged too far, resume once it's back.
-                if (!TuningValues.VOLLEY_WAIT_FOR_RPM) paused = false;
-                else if (flywheel.isSagging()) paused = true;
-                else if (flywheel.isReady()) paused = false;
+                // Once the volley has started, the rpm NEVER stops or pauses it (Eva 2026-12-15). The 2% check is only
+                // for opening the gate (WAIT_READY). Every shot dips the rpm; the feed keeps going regardless.
+                paused = false;
                 setShootTransfer(paused ? 0 : 1, paused ? "paused: flywheel recovering" : "shooting");
                 if (!paused) noShotS += dt;
                 if (shots - shotsAtOpen >= MAX_BALLS) { ballCount = 0; enter(Shot.EMPTY); break; }   // all 4 out: no kick needed
@@ -343,7 +346,7 @@ class Flywheel {
     // from the distance to the HIVE. "ready", "sagging" and shot counting all compare against this number.
     private double targetRpm = TuningValues.SHOOTER_RPM;
     static final double CPR = 28;
-    static final double READY_FRAC = 0.03;     // within 3% of target = ready to shoot
+    static final double READY_FRAC = TuningValues.SHOOTER_READY_FRAC;   // within 2% of target (either way) = ready
     static final double SAG_FRAC = 0.08;       // more than 8% below target = pause the feed (volleys)
     // Shot detection. In a quick volley the 4 balls leave about 0.12 s apart and the flywheel never gets back to its
     // target in between (first RPM test, 2026-12-15: the old "back within 4%, then 6% below" rule counted 1 shot instead
@@ -387,7 +390,9 @@ class Flywheel {
                 integral = Range.clip(integral, -limit, limit);
             }
             double derivative = -(measured - lastMeasured) / dt;
-            power = Range.clip(gains[F] * target + gains[P] * error + gains[I] * integral + gains[D] * derivative, 0, 1);
+            // May go negative (down to -SHOOTER_MAX_BRAKE) so it can brake, not only coast down.
+            power = Range.clip(gains[F] * target + gains[P] * error + gains[I] * integral + gains[D] * derivative,
+                    -TuningValues.SHOOTER_MAX_BRAKE, 1);
         } else {
             power = 0;
             integral = 0;
@@ -418,8 +423,9 @@ class Flywheel {
     void resetShotDetect() { dipArmed = true; dipPeak = rpm; }
     double getLowestRpm()  { return lowestRpm; }
 
-    // Ready = at most 3% below target. Faster than target is fine (2026-12-10: it ran ~3400 for a 3200 target).
-    boolean isReady()   { return on && rpm >= targetRpm * (1 - READY_FRAC); }
+    // Ready = within 2% of target, above OR below (2026-12-15). Too fast now also waits: the controller can brake, so
+    // after a switch from the far to the normal speed it gets there quickly.
+    boolean isReady()   { return on && Math.abs(rpm - targetRpm) <= targetRpm * READY_FRAC; }
     boolean isSagging() { return rpm < targetRpm * (1 - SAG_FRAC); }
 
     void tune(boolean next, boolean up, boolean down) {
