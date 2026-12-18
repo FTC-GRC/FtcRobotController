@@ -102,7 +102,8 @@ public class NewBotTeleOp extends OpMode {
                 drive.getXIn() + drive.getVelXIn() * lead, drive.getYIn() + drive.getVelYIn() * lead,
                 drive.getHeadingRad() + drive.getTurnRateRad() * lead, drive.isPoseOk());
 
-        // Flywheel speed: SHOOTER_RPM normally, SHOOTER_RPM_FAR further than 2 m from the HIVE (TuningValues.shooterRpm).
+        // Flywheel speed from the distance to the cell: the rpm table (TuningValues.RPM_TABLE, USE_RPM_TABLE on), or the
+        // old SHOOTER_RPM / SHOOTER_RPM_FAR beyond 2 m (USE_RPM_TABLE off).
         // Set every loop, also while driving (not only when stopped), so it is already at speed when you stop. Uses the distance TurretServo just worked out for
         // the chosen cell. Without odometry we don't know the distance, so use the normal speed.
         double rpm = drive.isPoseOk()

@@ -41,6 +41,8 @@ final class TuningValues {
 
     // ================= Shooter flywheel "PS" =================
     // Two speeds, picked from the distance (turret centre to the CELL's bottom lip). Eva 2026-12-15.
+    // 2026-12-18: with USE_RPM_TABLE (below) on, the table is used instead. SHOOTER_RPM is then only the speed when
+    // odometry fails (distance unknown); SHOOTER_RPM_FAR / FAR_SHOT_M are not used.
     /** Normal speed: every distance up to FAR_SHOT_M, and also whenever odometry fails (distance unknown). The New Bot
      *  RPM Test also starts here. 2026-12-16 (Eva): set so the flywheel STARTS a volley where the two perfect 4/4 videos
      *  started: 3000 rpm (IMG_0674) and 2957 rpm (IMG_0681, volley 3), both from one spot. Without switches 1/2 the old
@@ -61,9 +63,39 @@ final class TuningValues {
     /** Flywheel rpm for this distance. wasFar = whether the last loop used the far speed (for the margin above).
      *  Example: 1.65 m -> 3570. 2.3 m -> 4100. Driving back in from 2.3 m, it stays 4100 until below 1.95 m. */
     static double shooterRpm(double distanceM, boolean wasFar) {
+        if (USE_RPM_TABLE) return tableRpm(distanceM);
         boolean far = distanceM > (wasFar ? FAR_SHOT_M - FAR_SHOT_MARGIN_M : FAR_SHOT_M);
         return far ? SHOOTER_RPM_FAR : SHOOTER_RPM;
     }
+
+    // ================= rpm by distance (2026-12-18) =================
+    /** true = the flywheel rpm follows RPM_TABLE (smoothly, from the distance). false = the old two speeds above. */
+    static final boolean USE_RPM_TABLE = true;
+    /** Distance (turret centre to the cell's bottom lip, metres) and the rpm for it.
+     *  ONLY 1.40 m IS MEASURED (17 Dec, run rpm_20261217_134205, 2575 rpm, ~33/40 in, switches 1-3 on). The other
+     *  rows come from the flight model (drag, 65 deg launch, the cell height seen in the 17 Dec video), scaled so it
+     *  gives 2575 at 1.40 m. Fix each row with the New Bot RPM Test: shoot a few volleys there and put in the best rpm.
+     *  - It is lowest near 1.2 m: closer than that the ball must go steeper up, so it needs a bit more speed again.
+     *  - Further away every 1% of rpm moves the ball more (1.4 m: 3.3 cm, 2.5 m: 7.7 cm), so far volleys miss more.
+     *  - Above ~3100 rpm the motor has almost no power left for the dip (kF x speed ~ 100% at 12 V).
+     *  Closer than the first row / further than the last: that row's rpm is used. */
+    static final double[] RPM_TABLE_M   = {1.00, 1.20, 1.40, 1.60, 1.80, 2.00, 2.20, 2.50};
+    static final double[] RPM_TABLE_RPM = {2565, 2530, 2575, 2655, 2745, 2845, 2950, 3110};
+
+    /** rpm for this distance, straight-line in between the table rows. Example: 1.50 m -> 2615. */
+    static double tableRpm(double distanceM) {
+        int n = RPM_TABLE_M.length;
+        if (distanceM <= RPM_TABLE_M[0]) return RPM_TABLE_RPM[0];
+        if (distanceM >= RPM_TABLE_M[n - 1]) return RPM_TABLE_RPM[n - 1];
+        int i = 1;
+        while (RPM_TABLE_M[i] < distanceM) i++;
+        double f = (distanceM - RPM_TABLE_M[i - 1]) / (RPM_TABLE_M[i] - RPM_TABLE_M[i - 1]);
+        return RPM_TABLE_RPM[i - 1] + f * (RPM_TABLE_RPM[i] - RPM_TABLE_RPM[i - 1]);
+    }
+
+    // ================= Shooter setup (only written into the RPM Test's settings file, so each log says what was fitted) ==
+    static final String BACKSPIN_PULLEYS = "36T->30T";   // 2026-12-17 (was 36T->24T). Change when the pulleys change.
+    static final String FLYWHEEL_MASS = "coin disk on the motor-side shaft (since 16 Dec)";
     // ================= Flywheel control switches (2026-12-16) =================
     // Switches 1-4 OFF = exactly how the flywheel ran in the 16 Dec RPM test (kP 0.0005, no battery correction, gate opens
     // at or above target, shots counted from rpm dips). Test the belt fix like that first, then switch these on ONE AT
@@ -84,6 +116,14 @@ final class TuningValues {
     /** 5. Intake keeps running while shooting (Eva 2026-12-16; before, it paused). A full robot still reverses the
      *  intake until ball 4 has moved past the sensor, so it never takes a 5th ball. false = pause while shooting. */
     static final boolean INTAKE_WHILE_SHOOTING = true;
+    /** 6. Early kick (2026-12-18, TEST IT FIRST in the RPM Test). 17 Dec: balls 1-3 leave ~0.5-0.8 s after the gate
+     *  opens, but the kicked 4th ball only at ~1.25 s, and the volley reads "empty" ~2 s after the gate opened.
+     *  On: the kick starts EARLY_KICK_AFTER_FIRST_S after the first shot is seen (instead of waiting for a 0.25 s gap
+     *  with no shot), and after the kick it is "empty" after EARLY_EMPTY_AFTER_KICK_S (instead of 0.6 s).
+     *  Watch for: the paddle hitting ball 3 (it isn't out yet) or the kicked ball going short. Then raise the 0.10. */
+    static final boolean EARLY_KICK = false;
+    static final double EARLY_KICK_AFTER_FIRST_S = 0.10;
+    static final double EARLY_EMPTY_AFTER_KICK_S = 0.3;
 
     /** Switch 1: kF for a 12.0 V battery. From the 16 Dec logs: holding a speed took 2.65-2.80 V per 1000 rpm at
      *  12.1-13.9 V, which works out to ~0.00049. Re-tune: Flywheel Tuner with switch 1 ON, kP 0, steps below. */

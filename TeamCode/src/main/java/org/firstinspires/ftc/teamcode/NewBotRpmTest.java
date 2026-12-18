@@ -53,6 +53,7 @@ import java.util.TreeMap;
  *   L1 (hold)         spit out                    A          auto-transfer on/off
  *   D-pad up / down   test rpm +25 / -25          B (hold)   transfer backwards
  *   D-pad right / left test rpm +100 / -100       Back       re-localize on the start spot
+ *   right stick press test rpm = the rpm table's value for where the robot stands
  *   X / B / Y         mark a ball IN / SHORT / LONG
  *   L2                clear this volley's marks
  */
@@ -75,7 +76,7 @@ public class NewBotRpmTest extends OpMode {
     private double testRpm = 2550;   // starting test rpm (Eva 2026-12-17)
 
     // Button edges
-    private boolean last1R1, last2A, last2Y, last2Back, lastUp, lastDown, lastLeft, lastRight, lastX, lastB, lastYb, lastL2;
+    private boolean last1R1, last2A, last2Y, last2Back, lastUp, lastDown, lastLeft, lastRight, lastX, lastB, lastYb, lastL2, lastRS;
 
     // ---- The volley being marked ----
     // Filled in the moment the gate opens, so the distance and rpm are the ones the balls were really shot with.
@@ -144,6 +145,7 @@ public class NewBotRpmTest extends OpMode {
         if (!startPoseSet) { drive.setStartPose(alliance); startPoseSet = true; }
         drive.start();
         pollen.start();
+        pollen.setFastFeedLogging(true);   // skip the 4th-ball sensor while feeding: faster loop, better rpm trace
         pollen.setIntakeOn(true);
         pollen.setAutoTransfer(true);
         turret.setAutoAim(false);   // turret stays pointing forward the whole test (irregular field)
@@ -166,6 +168,10 @@ public class NewBotRpmTest extends OpMode {
         if (gamepad1.dpad_left && !lastLeft)   testRpm -= RPM_BIG_STEP;
         testRpm = Range.clip(testRpm, MIN_RPM, MAX_RPM);
         lastUp = gamepad1.dpad_up; lastDown = gamepad1.dpad_down; lastRight = gamepad1.dpad_right; lastLeft = gamepad1.dpad_left;
+        // Right stick press: test rpm = what the rpm table says for this distance (rounded to 5), as a starting point
+        if (gamepad1.right_stick_button && !lastRS && drive.isPoseOk())
+            testRpm = Range.clip(5 * Math.round(TuningValues.tableRpm(turret.getLipDistanceM()) / 5), MIN_RPM, MAX_RPM);
+        lastRS = gamepad1.right_stick_button;
 
         // ---- Same as the match TeleOp ----
         if (gamepad1.right_bumper && !last1R1) pollen.setIntakeOn(!pollen.isIntakeOn());
@@ -225,7 +231,7 @@ public class NewBotRpmTest extends OpMode {
 
         // ---- Per ball: voltage and rpm around every detected shot (gate open, plus the recovery after it) ----
         if (logging) {
-            double volts = battery.getVoltage(), rpmNow = pollen.flywheel.getRpm(), amps = pollen.flywheel.getCurrentAmps();
+            double volts = volts(), rpmNow = pollen.flywheel.getRpm(), amps = pollen.flywheel.getCurrentAmps();
             if (pollen.getState() == PollenSystem.Shot.KICK_UP) sinceBallKicked = true;
             if (pollen.getShots() > lastShots) {          // a ball just went out
                 lastShots = pollen.getShots();
@@ -309,9 +315,15 @@ public class NewBotRpmTest extends OpMode {
 
     private void showTelemetry() {
         Flywheel f = pollen.flywheel;
-        telemetry.addLine(String.format(Locale.US, "TEST RPM %.0f   (D-pad up/down ±25, right/left ±100)", testRpm));
+        // Volley number first and big, so it can be read off a video of the Driver Station
+        telemetry.addLine(String.format(Locale.US, "=====  VOLLEY #%d  =====   %s", haveVolley ? volleyNo : volleyNo + 1,
+                haveVolley ? "(mark it)" : "(next)"));
+        double dist = turret.getLipDistanceM();
+        telemetry.addLine(String.format(Locale.US, "TEST RPM %.0f   (D-pad up/down ±25, right/left ±100, right stick = table)", testRpm));
+        telemetry.addLine(String.format(Locale.US, "Here %.2f m: table says %.0f rpm (only 1.40 m measured)   Test spots: %s",
+                dist, TuningValues.tableRpm(dist), nearestSpot(dist)));
         telemetry.addLine(String.format(Locale.US, "Flywheel %.0f rpm %s · battery %.1f V", f.getRpm(),
-                f.isReady() ? "READY" : "spinning up", battery.getVoltage()));
+                f.isReady() ? "READY" : "spinning up", volts()));
         telemetry.addLine(String.format(Locale.US, "Power %.2f%s · switches: volt comp %s, strong kP %s, boost %s, shots by %s",
                 f.getPower(), f.isBoosting() ? " BOOST" : "", onOff(TuningValues.FLYWHEEL_VOLTAGE_COMP),
                 onOff(TuningValues.FLYWHEEL_STRONG_KP), onOff(TuningValues.FLYWHEEL_FEED_BOOST),
@@ -342,6 +354,31 @@ public class NewBotRpmTest extends OpMode {
         if (fileError != null) telemetry.addLine("! Not saving to a file: " + fileError);
         if (!drive.isPoseOk()) telemetry.addLine("! Odometry problem, distance is wrong: " + drive.getStatus());
         telemetry.update();
+    }
+
+    /** Distances to test the rpm table at. */
+    static final double[] TEST_SPOTS_M = {1.2, 1.6, 2.0, 2.4};
+
+    /** e.g. "1.2 / [1.6] / 2.0 / 2.4 (move 0.05 m back)": the nearest test spot in brackets and how far to move. */
+    private static String nearestSpot(double d) {
+        int best = 0;
+        for (int i = 1; i < TEST_SPOTS_M.length; i++)
+            if (Math.abs(TEST_SPOTS_M[i] - d) < Math.abs(TEST_SPOTS_M[best] - d)) best = i;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < TEST_SPOTS_M.length; i++) {
+            if (i > 0) sb.append(" / ");
+            sb.append(i == best ? String.format(Locale.US, "[%.1f]", TEST_SPOTS_M[i]) : String.format(Locale.US, "%.1f", TEST_SPOTS_M[i]));
+        }
+        double move = TEST_SPOTS_M[best] - d;
+        sb.append(Math.abs(move) < 0.03 ? "  (on the spot)"
+                : String.format(Locale.US, "  (move %.2f m %s)", Math.abs(move), move > 0 ? "back" : "closer"));
+        return sb.toString();
+    }
+
+    /** Battery voltage: the one the flywheel already read this loop (switch 1), so the hub isn't asked twice. */
+    private double volts() {
+        double v = pollen.flywheel.getRawVolts();
+        return Double.isNaN(v) ? battery.getVoltage() : v;
     }
 
     private void buzz() { gamepad1.rumble(200); gamepad2.rumble(200); }
@@ -377,12 +414,21 @@ public class NewBotRpmTest extends OpMode {
                     "FLYWHEEL_VOLTAGE_COMP=%b%nFLYWHEEL_STRONG_KP=%b%nFLYWHEEL_FEED_BOOST=%b%nSHOTS_BY_TIME=%b%n"
                     + "KICK_AFTER_TIMED_VOLLEY=%b%nINTAKE_WHILE_SHOOTING=%b%nkF_used=%.6f%nSHOOTER_KF=%.6f%nSHOOTER_KF_12V=%.6f%nkP=%.6f%n"
                     + "FEED_BOOST_FRAC=%.3f%nVOLLEY_FEED_S=%.2f%nVOLLEY_FEED_MAX_S=%.2f%nSHOOTER_MAX_BRAKE=%.2f%n"
-                    + "GATE_MOVE_S=%.2f%nbattery_at_start_v=%.2f%n",
+                    + "GATE_MOVE_S=%.2f%nbattery_at_start_v=%.2f%n"
+                    + "BACKSPIN_PULLEYS=%s%nFLYWHEEL_MASS=%s%nUSE_RPM_TABLE=%b%nRPM_TABLE_M=%s%nRPM_TABLE_RPM=%s%n"
+                    + "EARLY_KICK=%b%nEARLY_KICK_AFTER_FIRST_S=%.2f%nEARLY_EMPTY_AFTER_KICK_S=%.2f%nKICK_GAP_S=%.2f%n"
+                    + "NO_SHOT_KICK_S=%.2f%nEMPTY_AFTER_KICK_S=%.2f%nKICK_UP_S=%.2f%nKICK_DOWN_S=%.2f%n"
+                    + "fast_feed_logging=true (4th-ball sensor skipped while feeding)%n",
                     TuningValues.FLYWHEEL_VOLTAGE_COMP, TuningValues.FLYWHEEL_STRONG_KP, TuningValues.FLYWHEEL_FEED_BOOST,
                     TuningValues.SHOTS_BY_TIME, TuningValues.KICK_AFTER_TIMED_VOLLEY, TuningValues.INTAKE_WHILE_SHOOTING, pollen.flywheel.getGain(Flywheel.F),
                     TuningValues.SHOOTER_KF, TuningValues.SHOOTER_KF_12V, TuningValues.SHOOTER_KP,
                     TuningValues.FEED_BOOST_FRAC, TuningValues.VOLLEY_FEED_S, TuningValues.VOLLEY_FEED_MAX_S,
-                    TuningValues.SHOOTER_MAX_BRAKE, TuningValues.GATE_MOVE_S, battery.getVoltage()));
+                    TuningValues.SHOOTER_MAX_BRAKE, TuningValues.GATE_MOVE_S, battery.getVoltage(),
+                    TuningValues.BACKSPIN_PULLEYS, TuningValues.FLYWHEEL_MASS, TuningValues.USE_RPM_TABLE,
+                    java.util.Arrays.toString(TuningValues.RPM_TABLE_M), java.util.Arrays.toString(TuningValues.RPM_TABLE_RPM),
+                    TuningValues.EARLY_KICK, TuningValues.EARLY_KICK_AFTER_FIRST_S, TuningValues.EARLY_EMPTY_AFTER_KICK_S,
+                    PollenSystem.KICK_GAP_S, PollenSystem.NO_SHOT_KICK_S, PollenSystem.EMPTY_AFTER_KICK_S,
+                    TuningValues.KICK_UP_S, TuningValues.KICK_DOWN_S));
         } catch (IOException e) { fileError = e.getMessage(); }
     }
 

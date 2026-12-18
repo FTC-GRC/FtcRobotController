@@ -158,7 +158,10 @@ class PollenSystem {
             ballCount = Math.max(0, ballCount - 1);
         }
 
-        updateSensor();
+        // RPM Test only (setFastFeedLogging): while the balls are being fed, skip the slow 4th-ball sensor read (I2C), so
+        // the loop runs faster and the rpm trace gets more points per ball. The match TeleOp never turns this on.
+        boolean feeding = state == Shot.FEEDING || state == Shot.KICK_UP || state == Shot.KICK_DOWN;
+        if (!(fastFeedLogging && feeding && !TuningValues.SHOTS_BY_TIME)) updateSensor();
         boolean newBall = updateIntake(dt, reverseIntakeHeld);
         updateShooting(dt, shootHeld, turretReady, shot && shooting, newBall);
 
@@ -254,6 +257,10 @@ class PollenSystem {
     // ---------------- Shooting ----------------
     private void enter(Shot s) { state = s; stateTimer.reset(); }
 
+    private boolean fastFeedLogging = false;
+    /** RPM Test only: skip the 4th-ball sensor while feeding (faster loop = better rpm trace). */
+    void setFastFeedLogging(boolean on) { fastFeedLogging = on; }
+
     /** From the gate opening until it has closed again. */
     boolean isVolley() { return state.ordinal() >= Shot.OPENING.ordinal(); }
 
@@ -288,10 +295,13 @@ class PollenSystem {
                 setShootTransfer(paused ? 0 : 1, paused ? "paused: flywheel recovering" : "shooting");
                 if (!paused) noShotS += dt;
                 if (shots - shotsAtOpen >= MAX_BALLS) { ballCount = 0; enter(Shot.EMPTY); break; }   // all 4 out: no kick needed
-                if (afterKick && noShotS >= EMPTY_AFTER_KICK_S) { ballCount = 0; enter(Shot.EMPTY); break; }
+                double emptyWait = TuningValues.EARLY_KICK ? TuningValues.EARLY_EMPTY_AFTER_KICK_S : EMPTY_AFTER_KICK_S;
+                if (afterKick && noShotS >= emptyWait) { ballCount = 0; enter(Shot.EMPTY); break; }
                 // Once balls are leaving (volley running), a gap of KICK_GAP_S means the last ball is stuck: kick sooner.
                 // Before the first shot the feed needs longer to bring the first ball up, so keep the long wait there.
                 double kickWait = (shots > shotsAtOpen) ? KICK_GAP_S : NO_SHOT_KICK_S;
+                // Switch 6 (early kick): once the first ball is out, kick after EARLY_KICK_AFTER_FIRST_S, not after a gap.
+                if (TuningValues.EARLY_KICK && shots > shotsAtOpen) kickWait = TuningValues.EARLY_KICK_AFTER_FIRST_S;
                 if (!afterKick && noShotS >= kickWait) {
                     kicker.setPosition(KICK_UP_POS);
                     enter(Shot.KICK_UP);
@@ -408,7 +418,7 @@ class Flywheel {
     private double dipPeak = 0, dipValley = 0, dipTime = 0;
     // Battery (switch 1) and full-power boost (switch 3)
     private final VoltageSensor battery;
-    private double volts = 12.0;
+    private double volts = 12.0, rawVolts = Double.NaN;
     private boolean voltsValid = false, boostWindow = false, boosting = false;
 
     Flywheel(HardwareMap hw) {
@@ -431,6 +441,7 @@ class Flywheel {
         double ffScale = 1.0;
         if (TuningValues.FLYWHEEL_VOLTAGE_COMP) {
             double v = battery.getVoltage();
+            rawVolts = v;
             if (v > 7) {   // 0 or nonsense when the hub can't read it: then keep the last good value
                 if (!voltsValid) { volts = v; voltsValid = true; }
                 else volts += (v - volts) * Math.min(1, dt / TuningValues.VOLTAGE_SMOOTH_S);
@@ -515,6 +526,8 @@ class Flywheel {
     double getPower()         { return power; }
     /** Smoothed battery voltage the feedforward uses (only read with switch 1 on; else 12.0). */
     double getVolts()         { return volts; }
+    /** Battery voltage read this loop for switch 1 (NaN with switch 1 off). Lets the RPM Test log it without a 2nd read. */
+    double getRawVolts()      { return rawVolts; }
     boolean isBoosting()      { return boosting; }
     boolean isOn()            { return on; }
     String getSelectedName()  { return NAMES[selected]; }
