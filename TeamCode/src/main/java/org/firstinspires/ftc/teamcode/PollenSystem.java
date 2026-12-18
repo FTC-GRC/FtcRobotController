@@ -58,7 +58,8 @@ class PollenSystem {
     static final double KICK_DOWN_S     = TuningValues.KICK_DOWN_S;
 
     // ---------------- Shooting ----------------
-    static final double NO_SHOT_KICK_S = 0.7;         // transfer running this long without a shot -> kick
+    static final double NO_SHOT_KICK_S = 0.5;         // transfer running this long without a shot -> kick
+    static final double KICK_GAP_S = 0.25;            // after the first shot: no shot this long -> kick (balls leave ~0.12 s apart)
     static final double EMPTY_AFTER_KICK_S = 0.6;     // no shot this long after a kick -> robot is empty
     private int shotsAtOpen = 0;                      // shots count when the gate opened (shots this volley = shots - this)
     static final double CLEAR_REVERSE_S = 0.15;       // on release: transfer backwards this long before closing
@@ -288,7 +289,10 @@ class PollenSystem {
                 if (!paused) noShotS += dt;
                 if (shots - shotsAtOpen >= MAX_BALLS) { ballCount = 0; enter(Shot.EMPTY); break; }   // all 4 out: no kick needed
                 if (afterKick && noShotS >= EMPTY_AFTER_KICK_S) { ballCount = 0; enter(Shot.EMPTY); break; }
-                if (!afterKick && noShotS >= NO_SHOT_KICK_S) {
+                // Once balls are leaving (volley running), a gap of KICK_GAP_S means the last ball is stuck: kick sooner.
+                // Before the first shot the feed needs longer to bring the first ball up, so keep the long wait there.
+                double kickWait = (shots > shotsAtOpen) ? KICK_GAP_S : NO_SHOT_KICK_S;
+                if (!afterKick && noShotS >= kickWait) {
                     kicker.setPosition(KICK_UP_POS);
                     enter(Shot.KICK_UP);
                 }

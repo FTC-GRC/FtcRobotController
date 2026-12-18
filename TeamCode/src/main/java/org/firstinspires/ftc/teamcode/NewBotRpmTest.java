@@ -72,7 +72,7 @@ public class NewBotRpmTest extends OpMode {
     private final ElapsedTime initTimer = new ElapsedTime();
     private final ElapsedTime runTimer = new ElapsedTime();
     private boolean startPoseSet = false;
-    private double testRpm = TuningValues.SHOOTER_RPM;
+    private double testRpm = 2550;   // starting test rpm (Eva 2026-12-17)
 
     // Button edges
     private boolean last1R1, last2A, last2Y, last2Back, lastUp, lastDown, lastLeft, lastRight, lastX, lastB, lastYb, lastL2;
@@ -146,6 +146,7 @@ public class NewBotRpmTest extends OpMode {
         pollen.start();
         pollen.setIntakeOn(true);
         pollen.setAutoTransfer(true);
+        turret.setAutoAim(false);   // turret stays pointing forward the whole test (irregular field)
         turret.start();
         runTimer.reset();
     }
@@ -169,7 +170,9 @@ public class NewBotRpmTest extends OpMode {
         // ---- Same as the match TeleOp ----
         if (gamepad1.right_bumper && !last1R1) pollen.setIntakeOn(!pollen.isIntakeOn());
         last1R1 = gamepad1.right_bumper;
-        boolean shoot = gamepad1.right_trigger > 0.5;
+        // Gamepad 2 R2 = override, as in the match TeleOp: shoots at once, skipping the rpm and turret-ready checks
+        boolean override = gamepad2.right_trigger > 0.5;
+        boolean shoot = gamepad1.right_trigger > 0.5 || override;
         boolean spitOut = gamepad1.left_bumper;
         if (gamepad2.a && !last2A) { pollen.setAutoTransfer(!pollen.isAutoTransfer()); buzz(); }
         if (gamepad2.y && !last2Y) buzz();
@@ -181,11 +184,13 @@ public class NewBotRpmTest extends OpMode {
         boolean audience = leftIsFar ? gamepad2.right_bumper : gamepad2.left_bumper;
         double manual = (gamepad2.dpad_left ? 1 : 0) - (gamepad2.dpad_right ? 1 : 0);
         double lead = TuningValues.AIM_LEAD_S;
-        turret.update(gamepad2.y, far, audience, pollen.isVolley(), manual, control.trim, control.trimReset, alliance,
+        // Turret locked forward: auto-aim stays off (Y does nothing) and the D-pad / trim are ignored
+        turret.update(false, far, audience, pollen.isVolley(), 0, 0, true, alliance,
                 drive.getXIn() + drive.getVelXIn() * lead, drive.getYIn() + drive.getVelYIn() * lead,
                 drive.getHeadingRad() + drive.getTurnRateRad() * lead, drive.isPoseOk());
 
         pollen.flywheel.setTargetRpm(testRpm);   // the one difference: always the test rpm
+        pollen.setForceShoot(override);
         pollen.update(shoot, turret.isReady(), spitOut, gamepad2.b);
 
         // ---- A new volley starts the moment the gate opens: remember how it was shot ----
@@ -317,6 +322,10 @@ public class NewBotRpmTest extends OpMode {
                 TuningValues.shooterRpm(turret.getLipDistanceM(), false)));
         telemetry.addLine(String.format(Locale.US, "Balls %d / 4 · turret %s · %s", pollen.getBallCount(),
                 turret.isReady() ? "on target" : "moving", pollen.getState()));
+        if (pollen.getState() == PollenSystem.Shot.WAIT_READY) telemetry.addLine(String.format(Locale.US,
+                "!! GATE WAITING FOR: %s%s   (G2 R2 = shoot anyway)",
+                f.isReady() ? "" : String.format(Locale.US, "flywheel (%.0f vs %.0f rpm) ", f.getRpm(), testRpm),
+                turret.isReady() ? "" : "turret (" + turret.getStatus() + (turret.isClamped() ? ", at cable limit" : ", still settling") + ")"));
         if (haveVolley) telemetry.addLine(String.format(Locale.US,
                 ">> MARK volley #%d, 1st ball first: %d of 4 done (%d in, %d short, %d long)   X in · B short · Y long · L2 clear",
                 volleyNo, marksTotal(), marksIn, marksShort, marksLong));

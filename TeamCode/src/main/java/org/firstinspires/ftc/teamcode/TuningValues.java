@@ -45,10 +45,13 @@ final class TuningValues {
      *  RPM Test also starts here. 2026-12-16 (Eva): set so the flywheel STARTS a volley where the two perfect 4/4 videos
      *  started: 3000 rpm (IMG_0674) and 2957 rpm (IMG_0681, volley 3), both from one spot. Without switches 1/2 the old
      *  control runs ~130 rpm above its target, so the target is lower then. Balls go long with 3 or 4 on -> lower it. */
-    static final double SHOOTER_RPM = (TuningValues.FLYWHEEL_VOLTAGE_COMP || TuningValues.FLYWHEEL_STRONG_KP) ? 2970 : 2870;
+    // 2026-12-17: best from the latest RPM test (run rpm_20261217_134205: 2575 rpm at 1.40 m, switches 1+2+3 on, ~33/40 in).
+    static final double SHOOTER_RPM = 2575;
     /** Speed for long shots, further than FAR_SHOT_M. Needs about 92% motor power: on a low battery it may not get
      *  up to speed, and then the robot waits and doesn't shoot. */
-    static final double SHOOTER_RPM_FAR = 4100;   // CHECK: with the old weak kP it probably also ran a bit faster than
+    // 2026-12-17: was 4100, which the flywheel can't reach any more (needs more than 100% power with the new kF, so the
+    // gate waited for ever). 3100 = same ratio to the near speed as before (4100 / 3420 = 1.2). NOT TESTED: re-check it.
+    static final double SHOOTER_RPM_FAR = 3100;   // CHECK: with the old weak kP it probably also ran a bit faster than
                                                   // 4100. Not measured, so left as it was; re-check the long shot.
     static final double FAR_SHOT_M = 2.0;
     /** Coming back in, it only drops to SHOOTER_RPM below FAR_SHOT_M minus this, so odometry jitter right at 2.0 m
@@ -67,13 +70,13 @@ final class TuningValues {
     // A TIME, so you can see what each one does. Suggested order: 1 -> 2 -> 3 -> 4.
     /** 1. kF corrected for the battery: feedforward = SHOOTER_KF_12V x target x 12 / battery volts. A full battery
      *  (13.9 V) then no longer makes the flywheel spin ~7% too fast before the first shot. */
-    static final boolean FLYWHEEL_VOLTAGE_COMP = false;
+    static final boolean FLYWHEEL_VOLTAGE_COMP = true;
     /** 2. Stronger kP (SHOOTER_KP_STRONG instead of SHOOTER_KP_OLD). It also brakes down to -SHOOTER_MAX_BRAKE, and the
      *  gate then waits until the rpm is within 2% above OR below the target (not just "at or above"). */
-    static final boolean FLYWHEEL_STRONG_KP = false;
+    static final boolean FLYWHEEL_STRONG_KP = true;
     /** 3. Full power during a volley: from the moment the gate opens, whenever the rpm is more than FEED_BOOST_FRAC
      *  below target, the motor gets 100%. Stays on after the gate closes until the rpm is back, ready for the next volley. */
-    static final boolean FLYWHEEL_FEED_BOOST = false;
+    static final boolean FLYWHEEL_FEED_BOOST = true;
     /** 4. Count shots by time instead of by rpm dips. With the coin flywheel the 4 balls make ONE smooth dip, so the
      *  dip counter sees 1 shot per volley. By time: VOLLEY_FEED_S after the feed starts, the volley is done (unless the
      *  4th-ball sensor still sees a ball), then the kicker (if KICK_AFTER_TIMED_VOLLEY) and "empty". */
@@ -84,7 +87,7 @@ final class TuningValues {
 
     /** Switch 1: kF for a 12.0 V battery. From the 16 Dec logs: holding a speed took 2.65-2.80 V per 1000 rpm at
      *  12.1-13.9 V, which works out to ~0.00049. Re-tune: Flywheel Tuner with switch 1 ON, kP 0, steps below. */
-    static final double SHOOTER_KF_12V = 0.00049;
+    static final double SHOOTER_KF_12V = 0.00069;   // 2026-12-17: scaled with SHOOTER_KF (was 0.00049)
     /** Switch 1: the battery reading is smoothed over this long, so the short dip while the motor pulls hard doesn't
      *  make the feedforward jump. */
     static final double VOLTAGE_SMOOTH_S = 0.3;
@@ -115,7 +118,7 @@ final class TuningValues {
     //   5. Put kP back to SHOOTER_KP.
     /** NOTE 2026-12-15: about 4% too high (3570 real for 3420 target). Left as is on purpose, because kP now corrects
      *  most of it (about 1% left). Lower it to ~0.00046 at the next re-tune. */
-    static final double SHOOTER_KF = 0.00048;
+    static final double SHOOTER_KF = 0.00064;   // 2026-12-17: was 0.00048; the wheel stalled at 2450 of 2870 rpm at 0.74 power (more load)
     /** Was 0.0005: far too weak, the flywheel ran 150 rpm (4%) fast. 0.002 = 4x the feedforward's own gain
      *  (kP/kF ~ 4): fixes 4/5 of any kF error, and an rpm dip after a shot recovers ~5x faster than without kP.
      *  Stable for the heavy coin flywheel too: more inertia makes this loop calmer, not shakier (it just spins up and

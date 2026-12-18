@@ -141,6 +141,7 @@ class TurretServo {
 
     static double wrapDeg(double d) { return TurretMotion.wrapDeg(d); }
 
+    void setAutoAim(boolean on) { autoAim = on; }
     boolean isAutoAim()    { return autoAim; }
     boolean isTargetFar()  { return targetFar; }
     double getCmdDeg()     { return motion.getCmdDeg(); }
