@@ -75,6 +75,9 @@ public class NewBotRpmTest extends OpMode {
     private boolean startPoseSet = false;
     private double testRpm = 2550;   // starting test rpm (Eva 2026-12-17)
 
+    /** true = "New Bot Match Test": turret auto-aim and rpm from the distance like the match TeleOp, same logging. */
+    protected boolean matchMode() { return false; }
+
     // Button edges
     private boolean last1R1, last2A, last2Y, last2Back, lastUp, lastDown, lastLeft, lastRight, lastX, lastB, lastYb, lastL2, lastRS;
 
@@ -132,7 +135,7 @@ public class NewBotRpmTest extends OpMode {
         if (!startPoseSet && initTimer.seconds() > 0.5) { drive.setStartPose(alliance); startPoseSet = true; }
         drive.updateOdometryOnly();
 
-        telemetry.addLine("RPM TEST for 4-ball volleys");
+        telemetry.addLine(matchMode() ? "MATCH TEST: auto-aim + rpm from the table, volleys are logged" : "RPM TEST for 4-ball volleys");
         telemetry.addData("Alliance", "%s   (D-pad LEFT = red, RIGHT = blue)", alliance);
         telemetry.addLine("Robot on the START SPOT, shooter pointing FORWARD.");
         telemetry.addData("Pinpoint", drive.getStatus());
@@ -148,7 +151,7 @@ public class NewBotRpmTest extends OpMode {
         pollen.setFastFeedLogging(true);   // skip the 4th-ball sensor while feeding: faster loop, better rpm trace
         pollen.setIntakeOn(true);
         pollen.setAutoTransfer(true);
-        turret.setAutoAim(false);   // turret stays pointing forward the whole test (irregular field)
+        turret.setAutoAim(matchMode());   // RPM test: turret stays pointing forward the whole time (irregular field)
         turret.start();
         runTimer.reset();
     }
@@ -190,12 +193,18 @@ public class NewBotRpmTest extends OpMode {
         boolean audience = leftIsFar ? gamepad2.right_bumper : gamepad2.left_bumper;
         double manual = (gamepad2.dpad_left ? 1 : 0) - (gamepad2.dpad_right ? 1 : 0);
         double lead = TuningValues.AIM_LEAD_S;
-        // Turret locked forward: auto-aim stays off (Y does nothing) and the D-pad / trim are ignored
-        turret.update(false, far, audience, pollen.isVolley(), 0, 0, true, alliance,
+        // Match test: the turret works as in the match. RPM test: locked forward (Y, D-pad and trim do nothing).
+        boolean match = matchMode();
+        turret.update(match && gamepad2.y, far, audience, pollen.isVolley(), match ? manual : 0,
+                match ? control.trim : 0, !match || control.trimReset, alliance,
                 drive.getXIn() + drive.getVelXIn() * lead, drive.getYIn() + drive.getVelYIn() * lead,
                 drive.getHeadingRad() + drive.getTurnRateRad() * lead, drive.isPoseOk());
 
-        pollen.flywheel.setTargetRpm(testRpm);   // the one difference: always the test rpm
+        // Match test: rpm from the distance, as in the match (D-pad ignored). RPM test: always the test rpm.
+        if (match) testRpm = drive.isPoseOk()
+                ? TuningValues.shooterRpm(turret.getLipDistanceM(), testRpm == TuningValues.SHOOTER_RPM_FAR)
+                : TuningValues.SHOOTER_RPM;
+        pollen.flywheel.setTargetRpm(testRpm);
         pollen.setForceShoot(override);
         pollen.update(shoot, turret.isReady(), spitOut, gamepad2.b);
 
@@ -254,7 +263,7 @@ public class NewBotRpmTest extends OpMode {
             sinceBallMaxVolts = Math.max(sinceBallMaxVolts, volts);
             sinceBallMaxAmps = Math.max(sinceBallMaxAmps, amps);
             writeTrace(String.format(Locale.US, "%d,%.3f,%.0f,%.0f,%.2f,%.2f,%.1f,%d,%s,%.2f,%d,%.2f,%d", volleyNo, runTimer.seconds() - vT,
-                    vTargetRpm, rpmNow, volts, amps, loopMs, pollen.getShots() - shotsAtStart, pollen.getState(),
+                    testRpm, rpmNow, volts, amps, loopMs, pollen.getShots() - shotsAtStart, pollen.getState(),
                     pollen.flywheel.getPower(), pollen.flywheel.isBoosting() ? 1 : 0, pollen.flywheel.getVolts(),
                     pollen.getBallCount()));
         }
@@ -282,8 +291,10 @@ public class NewBotRpmTest extends OpMode {
     }
 
     private void saveVolley() {
-        int[] r = perRpm.get((int) vTargetRpm);
-        if (r == null) { r = new int[4]; perRpm.put((int) vTargetRpm, r); }
+        // Match test: the rpm follows the distance, so group the results in steps of 25 rpm
+        int key = matchMode() ? (int) (25 * Math.round(vTargetRpm / 25)) : (int) vTargetRpm;
+        int[] r = perRpm.get(key);
+        if (r == null) { r = new int[4]; perRpm.put(key, r); }
         r[0] += marksIn; r[1] += marksShort; r[2] += marksLong; r[3]++;
         int shotsCounted = pollen.getShots() - shotsAtStart;
         write(String.format(Locale.US, "%d,%s,%.1f,%s,%s,%.2f,%.1f,%.1f,%.0f,%.0f,%.0f,%.0f,%d,%d,%d,%d,%d,%.2f",
@@ -319,7 +330,10 @@ public class NewBotRpmTest extends OpMode {
         telemetry.addLine(String.format(Locale.US, "=====  VOLLEY #%d  =====   %s", haveVolley ? volleyNo : volleyNo + 1,
                 haveVolley ? "(mark it)" : "(next)"));
         double dist = turret.getLipDistanceM();
-        telemetry.addLine(String.format(Locale.US, "TEST RPM %.0f   (D-pad up/down ±25, right/left ±100, right stick = table)", testRpm));
+        telemetry.addLine(matchMode()
+                ? String.format(Locale.US, "TARGET %.0f rpm from the distance · turret %s %.0f° (G2 Y = auto-aim)",
+                        testRpm, turret.getStatus(), turret.getCmdDeg())
+                : String.format(Locale.US, "TEST RPM %.0f   (D-pad up/down ±25, right/left ±100, right stick = table)", testRpm));
         telemetry.addLine(String.format(Locale.US, "Here %.2f m: table says %.0f rpm (only 1.40 m measured)   Test spots: %s",
                 dist, TuningValues.tableRpm(dist), nearestSpot(dist)));
         telemetry.addLine(String.format(Locale.US, "Flywheel %.0f rpm %s · battery %.1f V", f.getRpm(),
@@ -389,13 +403,14 @@ public class NewBotRpmTest extends OpMode {
             File dir = new File(AppUtil.FIRST_FOLDER, "rpm_tests");
             if (!dir.exists() && !dir.mkdirs()) throw new IOException("can't make " + dir);
             String stamp = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
-            File file = new File(dir, "rpm_" + stamp + ".csv");
+            String prefix = matchMode() ? "match_" : "rpm_";
+            File file = new File(dir, prefix + stamp + ".csv");
             csvName = file.getPath();
             csv = new BufferedWriter(new FileWriter(file));
-            traceCsv = new BufferedWriter(new FileWriter(new File(dir, "rpm_" + stamp + "_trace.csv")), 1 << 16);
+            traceCsv = new BufferedWriter(new FileWriter(new File(dir, prefix + stamp + "_trace.csv")), 1 << 16);
             writeTrace("volley,t_after_gate_s,target_rpm,rpm,volts,amps,loop_ms,shots_counted,state,power,boost,volts_smoothed,balls_held");
-            writeSettings(new File(dir, "rpm_" + stamp + "_settings.txt"));
-            ballCsv = new BufferedWriter(new FileWriter(new File(dir, "rpm_" + stamp + "_balls.csv")));
+            writeSettings(new File(dir, prefix + stamp + "_settings.txt"));
+            ballCsv = new BufferedWriter(new FileWriter(new File(dir, prefix + stamp + "_balls.csv")));
             writeBall("volley,ball,t_after_gate_s,distance_m,target_rpm,rpm_before,rpm_lowest,volts_before,volts_lowest,amps_peak,kicked,mark");
             write("volley,clock_time,t_s,alliance,cell,distance_m,x_in,y_in,heading_deg,target_rpm,rpm_at_gate_open,"
                     + "lowest_rpm,in,short,long,marked,shots_counted,battery_v");
@@ -410,6 +425,7 @@ public class NewBotRpmTest extends OpMode {
     /** Which flywheel switches and numbers this run used, so each log can be matched to its settings later. */
     private void writeSettings(File f) {
         try (BufferedWriter w = new BufferedWriter(new FileWriter(f))) {
+            w.write("MODE=" + (matchMode() ? "match test (auto-aim, rpm from distance)" : "rpm test (turret forward, fixed rpm)") + "\n");
             w.write(String.format(Locale.US,
                     "FLYWHEEL_VOLTAGE_COMP=%b%nFLYWHEEL_STRONG_KP=%b%nFLYWHEEL_FEED_BOOST=%b%nSHOTS_BY_TIME=%b%n"
                     + "KICK_AFTER_TIMED_VOLLEY=%b%nINTAKE_WHILE_SHOOTING=%b%nkF_used=%.6f%nSHOOTER_KF=%.6f%nSHOOTER_KF_12V=%.6f%nkP=%.6f%n"

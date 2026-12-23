@@ -121,7 +121,7 @@ final class TuningValues {
      *  On: the kick starts EARLY_KICK_AFTER_FIRST_S after the first shot is seen (instead of waiting for a 0.25 s gap
      *  with no shot), and after the kick it is "empty" after EARLY_EMPTY_AFTER_KICK_S (instead of 0.6 s).
      *  Watch for: the paddle hitting ball 3 (it isn't out yet) or the kicked ball going short. Then raise the 0.10. */
-    static final boolean EARLY_KICK = false;
+    static final boolean EARLY_KICK = true;
     static final double EARLY_KICK_AFTER_FIRST_S = 0.10;
     static final double EARLY_EMPTY_AFTER_KICK_S = 0.3;
 
