@@ -124,6 +124,8 @@ final class TuningValues {
     static final boolean EARLY_KICK = true;
     static final double EARLY_KICK_AFTER_FIRST_S = 0.10;
     static final double EARLY_EMPTY_AFTER_KICK_S = 0.3;
+    /** Test OpModes send live rpm to the shot tracker on the laptop. Testing only (rule R704); New Bot never sends it. */
+    static final boolean LIVE_RPM = true;
 
     /** Switch 1: kF for a 12.0 V battery. From the 16 Dec logs: holding a speed took 2.65-2.80 V per 1000 rpm at
      *  12.1-13.9 V, which works out to ~0.00049. Re-tune: Flywheel Tuner with switch 1 ON, kP 0, steps below. */

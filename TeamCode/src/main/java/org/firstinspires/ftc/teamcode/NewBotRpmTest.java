@@ -153,6 +153,7 @@ public class NewBotRpmTest extends OpMode {
         pollen.setAutoTransfer(true);
         turret.setAutoAim(matchMode());   // RPM test: turret stays pointing forward the whole time (irregular field)
         turret.start();
+        if (TuningValues.LIVE_RPM) LiveRpm.start();
         runTimer.reset();
     }
 
@@ -207,6 +208,9 @@ public class NewBotRpmTest extends OpMode {
         pollen.flywheel.setTargetRpm(testRpm);
         pollen.setForceShoot(override);
         pollen.update(shoot, turret.isReady(), spitOut, gamepad2.b);
+        // Live rpm for the shot tracker: only numbers already read this loop, no extra hub reads
+        LiveRpm.add(pollen.isVolley(), pollen.flywheel.getTargetRpm(), pollen.flywheel.getRpm(),
+                pollen.flywheel.getVolts(), pollen.getShots(), pollen.getState());
 
         // ---- A new volley starts the moment the gate opens: remember how it was shot ----
         boolean volley = pollen.isVolley();
@@ -470,6 +474,7 @@ public class NewBotRpmTest extends OpMode {
 
     @Override
     public void stop() {
+        LiveRpm.stop();
         if (haveVolley) saveVolley();   // also a volley nobody marked: its numbers are still useful
         pollen.stop();
         try { if (csv != null) csv.close(); if (ballCsv != null) ballCsv.close(); if (traceCsv != null) traceCsv.close(); } catch (IOException ignored) { }
